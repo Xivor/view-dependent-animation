@@ -10,6 +10,7 @@
 #include <Eigen/Dense>
 #include <cstdint>
 #include <cstdio>
+#include <sstream>
 #include <vector>
 
 #include "core/Log.h"
@@ -29,6 +30,11 @@
 #include "ui/RenderStats.h"
 #include "ui/SelectionManager.h"
 #include "view-dependent-deformations/CameraRecoveryEngine.h"
+#include "view-dependent-deformations/CameraDecomposition.h"
+#include "view-dependent-deformations/CameraPnP.h"
+
+// Side of the square screenshot crop AND of the 2D drawing the camera is fitted to. Keep them identical.
+constexpr int kDrawingSize = 512;
 
 using namespace std;
 
@@ -46,7 +52,7 @@ static void setupGLDebugCallback() {
 }
 
 static bool saveScreenshot(const std::string& path, int x, int y) {
-  constexpr int imageSize = 512;
+  constexpr int imageSize = kDrawingSize + 200;
   std::vector<unsigned char> pixels(imageSize * imageSize * 3);
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadBuffer(GL_BACK);
@@ -85,14 +91,35 @@ static bool saveScreenshot(const std::string& path, int x, int y) {
 
 RiggedMesh* test_mesh;
 glm::mat4 test_modelMatrix;
+std::vector<std::pair<glm::vec2, glm::vec2>> correspondences = {};
+
+static void loadCorrespondences(const std::string& path) {
+  std::ifstream file(path);
+  if (!file.is_open()) {
+    Log::error("failed to open correspondences file " + path);
+    return;
+  }
+
+  std::string line;
+  while (std::getline(file, line)) {
+    std::stringstream stream(line);
+    float firstX, firstY, secondX, secondY;
+    std::string separator;
+    if (stream >> firstX >> firstY >> separator >> secondX >> secondY &&
+        separator == "->") {
+      correspondences.emplace_back(glm::vec2(firstX, firstY),
+                                   glm::vec2(secondX, secondY));
+    }
+  }
+}
 
 void setMeshDeformPairs(RiggedMesh* riggedMesh, const glm::mat4& modelMatrix, const std::vector<std::pair<glm::vec3, glm::vec3>>& pairs) {
-  riggedMesh->deform_pairs.clear();
+  riggedMesh->m_deform_pairs.clear();
   for (const auto& pair : pairs) {
     glm::mat4 inverseModelMatrix = glm::inverse(modelMatrix);
     glm::vec3 localPos1 = glm::vec3(inverseModelMatrix * glm::vec4(pair.first, 1.0f));
     glm::vec3 localPos2 = glm::vec3(inverseModelMatrix * glm::vec4(pair.second, 1.0f));
-    riggedMesh->deform_pairs.emplace_back(localPos1, localPos2);
+    riggedMesh->m_deform_pairs.emplace_back(localPos1, localPos2);
   }
 }
 
@@ -123,6 +150,8 @@ int main(int argc, char *argv[]) {
   int frames = result["frames"].as<int>();
   int targetFps = result["target-fps"].as<int>();
   bool debug = result.count("debug");
+
+  loadCorrespondences("assets/RaBit/100/contour_keypoint_correspondences.txt");
 
   if (headless) {
     glfwInit();
@@ -167,17 +196,17 @@ int main(int argc, char *argv[]) {
   // obj.transform.scale = glm::vec3(100.f);
   // scene.objects.push_back(obj);
 
-  // add animated tai lung
-  meshHandle = assets.add(std::make_unique<SmearMesh>("assets/meshes/tai lung melee with anim/tai lung melee with anim.fbx"));
-  sk = assets.get(meshHandle)->shaderKeysMap();
-  // sk[PassTag::Hybrid] = ShaderKey{"hybrid_smear.vert", "hybrid_toon_shading.frag"};
+  // // add animated tai lung
+  // meshHandle = assets.add(std::make_unique<SmearMesh>("assets/meshes/tai lung melee with anim/tai lung melee with anim.fbx"));
+  // sk = assets.get(meshHandle)->shaderKeysMap();
+  // // sk[PassTag::Hybrid] = ShaderKey{"hybrid_smear.vert", "hybrid_toon_shading.frag"};
 
-  Object o = Object{sk};
-  o.meshHandle       = meshHandle;
-  o.material.color   = {0.85f, 0.7f, 0.55f};
-  o.transform.scale  = glm::vec3(.02f);
-  o.transform.position = glm::vec3(3.f, 2.f, 0.f);
-  scene.objects.push_back(o);
+  // Object o = Object{sk};
+  // o.meshHandle       = meshHandle;
+  // o.material.color   = {0.85f, 0.7f, 0.55f};
+  // o.transform.scale  = glm::vec3(.02f);
+  // o.transform.position = glm::vec3(3.f, 2.f, 0.f);
+  // scene.objects.push_back(o);
 
   // add static mouse mesh
   std::string base_dir = "assets/RaBit/100/3d_model/";
@@ -187,7 +216,7 @@ int main(int argc, char *argv[]) {
   );
   sk = assets.get(meshHandle)->shaderKeysMap();
 
-  o = Object{sk};
+  Object o = Object{sk};
   o.meshHandle       = meshHandle;
   o.material.color   = {0.85f, 0.7f, 0.55f};
   o.transform.scale  = glm::vec3(5.0f);
@@ -195,32 +224,14 @@ int main(int argc, char *argv[]) {
   scene.objects.push_back(o);
 
   test_mesh = dynamic_cast<RiggedMesh*>(assets.get(meshHandle));
-  test_mesh->deform_pairs = {
-    {glm::vec3(0.f), glm::vec3(0.f, 0.f, 0.05f)},
-    {glm::vec3(0.05f, 0.1f, 0.05f), glm::vec3(0.06f, 0.11f, 0.06f)}
-  };
   test_modelMatrix = o.transform.matrix();
 
-
-  // {
-  //   constexpr int   GRID    = 3;//5
-  //   constexpr float SPACING = 2.0f;
-  //   constexpr float OFFSET  = (GRID - 1) * SPACING * 0.5f;
-  //   for (int row = 0; row < GRID; row++) {
-  //     for (int col = 0; col < GRID; col++) {
-  //       Object o = Object{sk};
-  //       o.meshHandle       = meshHandle;
-  //       o.material.color   = {0.85f, 0.7f, 0.55f};
-  //       o.transform.scale  = glm::vec3(0.01f);
-  //       o.transform.position = glm::vec3(col * SPACING - OFFSET, 0.f, row * SPACING - OFFSET);
-  //       scene.objects.push_back(o);
-  //     }
-  //   }
-  // }
 
   // TEST with hardcoded model / image
   // works only for RiggedMesh
   RiggedMesh *r;
+  bool hasRecoveredIntrinsics = false;   // focal length / principal point, in pixels of the 2D drawing
+  double recoveredFy = 0.0, recoveredCx = 0.0, recoveredCy = 0.0;
   if ((r = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))) != nullptr) {
     CameraRecoveryEngine camRecEngine;
     std::vector<glm::mat4> modelJointTransforms = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))->m_joint_transforms; // HACK changing the type of mesh breaks this
@@ -326,25 +337,40 @@ int main(int argc, char *argv[]) {
     std::cout << "Total correspondences: "
               << selectedModelJoints.size() << std::endl;
 
-    Eigen::Matrix<double, 3, 4> camMatrix = camRecEngine.RecoverCamera(selectedImageJoints, selectedModelJoints);
-    Eigen::JacobiSVD<Eigen::Matrix<double, 3, 4>> svd(camMatrix, Eigen::ComputeFullV);
-    Eigen::Vector4d C = svd.matrixV().col(3);
-    glm::vec3 cameraPositionLocal = glm::vec3(C(0), C(1), C(2)) / static_cast<float>(C(3));
+    // Camera with FIXED, ordinary intrinsics: only the pose (rotation + position) is fitted to the correspondences.
+    // (A free DLT also fits the focal length, which bends the perspective to imitate the drawing's distortion.)
+    constexpr int    drawingSize     = kDrawingSize;   // size of the 2D drawing = screenshot crop
+    constexpr double drawingFovDeg   = 30.0;   // vertical FOV spanned by the drawing: smaller = flatter, larger = more perspective
+    const double focalPx = 0.5 * drawingSize / std::tan(0.5 * glm::radians(drawingFovDeg));
+    double fitRmsPx = 0.0;
+    RecoveredCamera rc = fitCameraFixedIntrinsics(selectedModelJoints, selectedImageJoints, focalPx,
+                                                  drawingSize / 2.0, drawingSize / 2.0, &fitRmsPx);
+    if (rc.R.determinant() < 0.0) Log::warn("Fitted camera is mirrored (det(R) < 0): check the 2D/3D joint matching");
+    std::cout << "pose fit with fixed FOV " << drawingFovDeg << " deg: reprojection RMS = " << fitRmsPx << " px" << std::endl;
 
-    glm::vec4 rootLocalPos = modelJointTransforms[0][3];
     glm::mat4 modelMatrix = glm::translate(glm::mat4(1.0f), o.transform.position)
       * glm::mat4_cast(o.transform.rotation)
       * glm::scale(glm::mat4(1.0f), o.transform.scale);
-    glm::vec3 T = glm::vec3(modelMatrix * rootLocalPos);
+    glm::mat3 modelLinear = glm::mat3(modelMatrix);
+    auto axisToWorld = [&](int row) {   // camera axis (a row of R) from model space to world space
+      glm::vec3 a(rc.R(row, 0), rc.R(row, 1), rc.R(row, 2));
+      return glm::normalize(modelLinear * a);
+    };
+    glm::vec3 cameraPositionLocal(rc.C.x(), rc.C.y(), rc.C.z());
     glm::vec3 cameraPositionGlobal = glm::vec3(modelMatrix * glm::vec4(cameraPositionLocal, 1.0f));
+    glm::vec3 forwardGlobal = axisToWorld(2);
     scene.main_camera.position = cameraPositionGlobal;
-    // scene.main_camera.target = glm::normalize(T - cameraPositionGlobal);
-    scene.main_camera.target = glm::normalize(T);
+    scene.main_camera.target = cameraPositionGlobal + forwardGlobal;   // target is a point, not a direction
+    scene.main_camera.up = -axisToWorld(1);                            // image y points down
 
-    // TODO use the found intrinsics in the camera parameters as well
+    // intrinsics: applied every frame once the window size is known (see the render loop)
+    recoveredFy = rc.K(1, 1);
+    recoveredCx = rc.K(0, 2);
+    recoveredCy = rc.K(1, 2);
+    hasRecoveredIntrinsics = true;
 
     std::cout << "found camera position: " << glm::to_string(cameraPositionGlobal) << std::endl;
-    std::cout << "found camera direction: " << glm::to_string(scene.main_camera.target) << std::endl;
+    std::cout << "found camera direction: " << glm::to_string(forwardGlobal) << std::endl;
   }
 
   else {
@@ -449,6 +475,8 @@ int main(int argc, char *argv[]) {
   float  fps      = 0.f;
   bool paused = false;
   bool showUI = true;
+  float deformationAlpha = 2.0f;
+  float deformationBeta = 1.0f;
   // Edge-trigger state for toggle keys
   bool prevF1 = false;
   bool prevF2 = false;
@@ -458,6 +486,7 @@ int main(int argc, char *argv[]) {
   bool prevF6 = false;
   bool prevP = false;
   bool prevK = false;
+  bool prevM = false;
   bool screenshotRequested = false;
   int screenshotCount = 0;
   CameraImageProjection screenshotProjection;
@@ -535,10 +564,10 @@ int main(int argc, char *argv[]) {
     if (f4 && !prevF4) showUI = !showUI;
     prevF4 = f4;
 
-    // F5 - test vertex change
+    // F5 - restore vertices
     bool f5 = glfwGetKey(window.handle(), GLFW_KEY_F5) == GLFW_PRESS;
     if (f5 && !prevF5) {
-      test_mesh->test_vertex_change();
+      test_mesh->restoreOgVertices();
     }
     prevF5 = f5;
 
@@ -547,7 +576,7 @@ int main(int argc, char *argv[]) {
     if (f6 && !prevF6) renderer.wireframe = !renderer.wireframe;
     prevF6 = f6;
 
-    // P - take screenshot (512x512) of the current frame
+    // P - take screenshot of the current frame
     bool currP = glfwGetKey(window.handle(), GLFW_KEY_P) == GLFW_PRESS;
     if (currP && !prevP) screenshotRequested = true;
     prevP = currP;
@@ -557,6 +586,13 @@ int main(int argc, char *argv[]) {
     if (currK && !prevK) renderer.showKeypoints = !renderer.showKeypoints;
     prevK = currK;
 
+    // M - move vertices
+    bool currM = glfwGetKey(window.handle(), GLFW_KEY_M) == GLFW_PRESS;
+    if (currM && !prevM) {
+      test_mesh->moveVertices();
+    }
+    prevM = currM;
+
     // ZQSD camera movement
     camCtrl.update(scene.main_camera, window.handle(), dt);
 
@@ -564,10 +600,23 @@ int main(int argc, char *argv[]) {
     window.getSize(w, h);
 
     float aspect = (h > 0) ? static_cast<float>(w) / static_cast<float>(h) : 1.f;
+
+    // Match the recovered intrinsics. The screenshot is a centred imageSize x imageSize crop of the framebuffer at
+    // 1:1 pixel scale, so the focal length in pixels fixes the vertical FOV for the full framebuffer height.
+    // imageSize must equal the size of the 2D drawing the DLT was fitted on (same value as the screenshot crop).
+    if (hasRecoveredIntrinsics && h > 0) {
+      constexpr int imageSize = kDrawingSize;
+      const double cropX = (w - imageSize) / 2.0;
+      const double cropY = (h - imageSize) / 2.0;
+      scene.main_camera.fov = static_cast<float>(glm::degrees(2.0 * std::atan(h / (2.0 * recoveredFy))));
+      scene.main_camera.principalPointNdc = glm::vec2(
+        static_cast<float>(2.0 * (cropX + recoveredCx) / w - 1.0),
+        static_cast<float>(2.0 * (cropY + imageSize - recoveredCy) / h - 1.0));
+    }
     renderer.render(&scene, &window, &cinematic, assets, aspect, dt);
 
     if (screenshotRequested) {
-      constexpr int imageSize = 512;
+      constexpr int imageSize = kDrawingSize + 200;
       if (w >= imageSize && h >= imageSize) {
         const int cropX = (w - imageSize) / 2;
         const int cropY = (h - imageSize) / 2;
@@ -586,7 +635,7 @@ int main(int argc, char *argv[]) {
         char filename[64];
         std::snprintf(filename, sizeof(filename), "screenshot_%03d.bmp", screenshotCount++);
         if (saveScreenshot(filename, cropX, cropY)) {
-          Log::info(std::string("Saved 512x512 screenshot: ") + filename);
+          Log::info(std::string("Saved screenshot: ") + filename);
         } else {
           Log::error(std::string("Could not write screenshot: ") + filename);
         }
@@ -594,11 +643,13 @@ int main(int argc, char *argv[]) {
         Log::warn("Screenshot needs a framebuffer of at least 512x512 pixels");
       }
       screenshotRequested = false;
-      glm::vec3 originalPos = screenshotProjection.backToSpace(glm::vec2(100.f, 100.f));
-      glm::vec3 targetPos = screenshotProjection.closestProjection(glm::vec2(100.f, 110.f), originalPos);
-      std::vector<std::pair<glm::vec3, glm::vec3>> deformPairs = {
-        {originalPos, targetPos}
-      };
+
+      std::vector<std::pair<glm::vec3, glm::vec3>> deformPairs;
+      for(const auto& [imagePoint, modelPoint] : correspondences) {
+        glm::vec3 originalPos = screenshotProjection.backToSpace(modelPoint);
+        glm::vec3 targetPos = screenshotProjection.closestProjection(imagePoint, originalPos);
+        deformPairs.emplace_back(originalPos, targetPos);
+      }
       setMeshDeformPairs(test_mesh, test_modelMatrix, deformPairs);
     }
 
@@ -610,6 +661,14 @@ int main(int argc, char *argv[]) {
       console.draw();
       stats.draw(window, renderer.drawCalls(), assets.meshCount(), fps, assets.get(meshHandle)->getCurrentFrame());
       ShaderManager::drawUI();
+      ImGui::Begin("Deformation");
+      bool deformationChanged = ImGui::SliderFloat("Alpha", &deformationAlpha, 0.0f, 10.0f);
+      deformationChanged |= ImGui::SliderFloat("Beta", &deformationBeta, 0.0f, 1.0f);
+      ImGui::End();
+      if (deformationChanged) {
+        test_mesh->restoreOgVertices();
+        test_mesh->moveVertices(deformationAlpha, deformationBeta);
+      }
     }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

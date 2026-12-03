@@ -56,5 +56,8 @@ glm::mat4 Camera::view() const {
 }
 
 glm::mat4 Camera::projection(float aspect) const {
-    return glm::perspective(glm::radians(fov), aspect, nearPlane, farPlane);
+    glm::mat4 p = glm::perspective(glm::radians(fov), aspect, nearPlane, farPlane);
+    p[2][0] = -principalPointNdc.x;   // off-centre principal point (no-op when it is (0, 0))
+    p[2][1] = -principalPointNdc.y;
+    return p;
 }

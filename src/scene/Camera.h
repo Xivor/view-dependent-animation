@@ -33,6 +33,8 @@ struct Camera {
     float     fov       = 45.f;  ///< Vertical field of view in degrees.
     float     nearPlane = 0.1f;
     float     farPlane  = 100.f; //100.f
+    /// NDC position of the principal point (0,0 = centred). Used to match a recovered camera's intrinsics.
+    glm::vec2 principalPointNdc{0.f};
 
     /**
      * @brief Computes the view matrix (world → camera space).

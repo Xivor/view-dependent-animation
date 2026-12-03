@@ -105,6 +105,33 @@ void RiggedMesh::calculateJointsGlobalTransforms(std::vector<glm::mat4> &transfo
   }
 }
 
+void RiggedMesh::moveVertices(float alpha, float beta) {
+      for (int i = 0; i < m_vertices.size(); ++i) {
+        glm::vec3 p0 = m_vertices[i].position;
+        int p_idx = -1;
+        float min_dist = std::numeric_limits<float>::max();
+        for(int j = 0; j < m_deform_pairs.size(); ++j) {
+          float dist = glm::length(p0 - m_deform_pairs[j].first);
+          if (dist < min_dist) {
+            min_dist = dist;
+            p_idx = j;
+          }
+        }
+        if (p_idx > -1){
+          m_vertices[i].position += std::exp(-std::pow(min_dist, 2.0f)*alpha) * (m_deform_pairs[p_idx].second - m_deform_pairs[p_idx].first)*beta;
+        }
+      }
+      glNamedBufferData(m_vbo, m_vertices.size() * sizeof(AnimatedVertex), m_vertices.data(), GL_STATIC_DRAW);
+    }
+
+void RiggedMesh::restoreOgVertices() {
+  for (int i = 0; i < m_vertices.size(); ++i) {
+    m_vertices[i].position = m_og_vpos[i];
+  }
+  glNamedBufferData(m_vbo, m_vertices.size() * sizeof(AnimatedVertex), m_vertices.data(), GL_STATIC_DRAW);
+}
+
+
 // ####################
 // ####################
 //      PROTECTED
@@ -132,6 +159,7 @@ void RiggedMesh::parseMeshes() {
                 v.normal   = glm::vec3(n.x, n.y, n.z);
                 v.uv       = uv;
                 m_vertices.push_back(v);
+                m_og_vpos.push_back(v.position);
             }
         }
         else {

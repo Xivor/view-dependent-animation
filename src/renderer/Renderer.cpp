@@ -171,7 +171,7 @@ void Renderer::render(Scene* scene,Window* window, Cinematic* cinematic, const A
             jointShader.set("jointId", static_cast<unsigned int>(j));
             glDrawArrays(GL_POINTS, 0, 1);
           }
-          for(auto pair : riggedMesh->deform_pairs) {
+          for(auto pair : riggedMesh->m_deform_pairs) {
             glm::vec3 jointWorldPos = glm::vec3(objModelMatrix * glm::vec4(pair.first, 1.0f));
             glm::mat4 model = glm::translate(glm::mat4(1.0f), jointWorldPos);
             jointShader.set("jointColor", glm::vec3(0.0f, 0.0f, 1.0f));
