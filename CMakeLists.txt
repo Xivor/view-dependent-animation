@@ -13,6 +13,7 @@ project(stylize-animation CXX)
 set(ENABLE_ASSIMP   ON CACHE BOOL "Add Open Asset Import Library (assimp) to the project" FORCE)
 set(ENABLE_IMGUI    ON CACHE BOOL "Add Dear ImGui to the project" FORCE)
 set(ENABLE_CNPY     ON CACHE BOOL "Add cnpy for reading .npy files to the project" FORCE)
+set(ENABLE_OPENCV   ON CACHE BOOL "Add OpenCV for computer vision tasks" FORCE)
 
 #===========================================================================================
 # GLAD CONFIGURATION
@@ -72,6 +73,10 @@ set(sources
     ${SOURCE_DIR}/renderer/RiggedMesh.h
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryEngine.cpp
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryEngine.h
+    ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryController.cpp
+    ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryController.h
+    ${SOURCE_DIR}/scene/CameraAnimator.cpp
+    ${SOURCE_DIR}/scene/CameraAnimator.h
     src/core/MegaWindowContext.h
     src/scene/Scene.cpp
 )
@@ -105,6 +110,11 @@ endif()
 if (${ENABLE_CNPY})
   include(${CMAKE_DIR}/LinkCNPY.cmake)
   LinkCNPY(stylize-animation PRIVATE)
+endif()
+
+if (${ENABLE_OPENCV})
+  include(${CMAKE_DIR}/LinkOpenCV.cmake)
+  LinkOpenCV(stylize-animation PRIVATE)
 endif()
 
 include(${CMAKE_DIR}/LinkGLM.cmake)

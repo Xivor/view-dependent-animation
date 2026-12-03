@@ -9,6 +9,7 @@
 #include <streambuf>
 #include <Eigen/Dense>
 #include <Eigen/QR>
+#include <memory>
 
 #include "Eigen/src/Core/Matrix.h"
 #include "core/Log.h"
@@ -29,6 +30,8 @@
 #include "ui/SelectionManager.h"
 #include "ui/CameraControls.h"
 #include "view-dependent-deformations/CameraRecoveryEngine.h"
+#include "scene/CameraAnimator.h"
+#include "view-dependent-deformations/CameraRecoveryController.h"
 
 using namespace std;
 
@@ -159,15 +162,15 @@ int main(int argc, char *argv[]) {
   //   }
   // }
 
+  CameraAnimator camAnim;
+  std::unique_ptr<CameraRecoveryController> camRecControl;
+
   // TEST with hardcoded model / image
   // works only for RiggedMesh
   RiggedMesh *r;
   if ((r = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))) != nullptr) {
     CameraRecoveryEngine camRecEngine;
     std::vector<glm::mat4> modelJointTransforms = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))->m_joint_transforms; // HACK changing the type of mesh breaks this
-    // for (int i = 0; i < modelJointTransforms.size(); i++) {
-    //   modelJointTransforms[i] *= 2;
-    // }
 
     // 2d points
     std::map<int, glm::vec2> imageById;
@@ -270,84 +273,34 @@ int main(int argc, char *argv[]) {
     std::cout << "Total correspondences: "
               << selectedModelJoints.size() << std::endl;
     std::vector<Bone> bones = {
-    {0, 1, 100},
-    {1, 2, 100},
-    {2, 6, 100},
-    {6, 7, 100},
-    {4, 5, 100},
-    {13, 14, 100},
-    {8, 9, 100},
-    {10, 11, 100}
-    };
-    Eigen::Matrix<double, 3, 4> camMatrix = camRecEngine.RecoverCamera(selectedImageJoints, selectedModelJoints, bones);
-    Eigen::JacobiSVD<Eigen::Matrix<double, 3, 4>> svd(camMatrix, Eigen::ComputeFullV);
-    Eigen::Vector4d C = svd.matrixV().col(3);
-    glm::vec3 cameraPositionLocal = glm::vec3(C(0), C(1), C(2)) / static_cast<float>(C(3));
+    {0, 1, 0},
+    {1, 2, 0},
+    {2, 6, 0},
+    {6, 7, 0},
+    {4, 5, 0},
+    {13, 14, 0},
+    {8, 9, 0},
+    {10, 11, 0}
+  };
 
-    glm::vec4 rootLocalPos = modelJointTransforms[0][3];
-    glm::mat4 modelMatrix = glm::translate(glm::mat4(1.0f), o.transform.position)
-      * glm::mat4_cast(o.transform.rotation)
-      * glm::scale(glm::mat4(1.0f), o.transform.scale);
-    glm::vec3 T = glm::vec3(modelMatrix * rootLocalPos);
-    glm::vec3 cameraPositionGlobal = glm::vec3(modelMatrix * glm::vec4(cameraPositionLocal, 1.0f));
-    scene.main_camera.position = cameraPositionGlobal;
-
-    // Use QR decomposition to extract the rotation part from the camera matrix and find the view direction
-    Eigen::Matrix<double, 3, 4> P = camMatrix;
-    Eigen::Matrix3d M = P.leftCols<3>();
-    if (M.determinant() < 0.0) {
-      P *= -1.0;
-      M *= -1.0;
-    }
-    Eigen::Matrix3d J;
-    J << 0, 0, 1,
-      0, 1, 0,
-      1, 0, 0;
-    Eigen::Matrix3d B = J * M.transpose() * J;
-    Eigen::HouseholderQR<Eigen::Matrix3d> qr(B);
-    Eigen::Matrix3d Q = qr.householderQ();
-    Eigen::Matrix3d U =
-      qr.matrixQR().template triangularView<Eigen::Upper>();
-
-    // Eigen::Matrix3d K = J * U.transpose() * J; // intrinsics
-    Eigen::Matrix3d R = J * Q.transpose() * J; // camera rotation
-    Eigen::Matrix3d D = Eigen::Matrix3d::Identity(); // sign correction
-    // for (int i = 0; i < 3; ++i) {
-    //   if (K(i, i) < 0.0)
-    //     D(i, i) = -1.0;
-    // }
-    // K = K * D;
-    R = D * R;
-    // Eigen::Vector3d t =
-    //   K.triangularView<Eigen::Upper>().solve(P.col(3));
-    // double k33 = K(2, 2);
-    // K /= k33;
-
-    Eigen::Vector3d cameraForward(0., 0., 1.);
-    Eigen::Vector3d viewDirectionLocal = R.transpose() * cameraForward;
-    glm::vec3 viewDirectionLocalGlm(
-      static_cast<float>(viewDirectionLocal.x()),
-      static_cast<float>(viewDirectionLocal.y()),
-      static_cast<float>(viewDirectionLocal.z())
+    glm::mat4 model = o.transform.matrix();
+    glm::vec3 rootLocalPos = glm::vec3(modelJointTransforms[0][3]);
+    camRecControl = std::make_unique<CameraRecoveryController>(
+        selectedImageJoints,
+        selectedModelJoints,
+        bones,
+        model,
+        rootLocalPos,
+        512,
+        512
     );
-    glm::vec3 viewDirectionGlobal = glm::normalize(glm::mat3(modelMatrix) * viewDirectionLocalGlm);
-    glm::vec3 cameraTargetGlobal = cameraPositionGlobal + viewDirectionGlobal;
-
-    scene.main_camera.position = cameraPositionGlobal;
-    scene.main_camera.target = cameraTargetGlobal;
-    // scene.main_camera.target = glm::normalize(T - cameraPositionGlobal);
-    scene.main_camera.target = glm::normalize(T);
-    // scene.main_camera.target = glm::vec3(modelMatrix * glm::vec4(selectedModelJoints[0], 1.0));
-
-    std::cout << "found camera position: " << glm::to_string(cameraPositionGlobal) << std::endl;
-    std::cout << "found camera direction: " << glm::to_string(scene.main_camera.target) << std::endl;
   }
-
   else {
     //camera
     scene.main_camera.position = {0.f, 1.f, 5.f};
     scene.main_camera.target   = {0.f, 0.f, 0.f};
   }
+
 
   Light light;
 
@@ -399,6 +352,8 @@ int main(int argc, char *argv[]) {
   windowContext.selectionManager = &selectionManager;
   windowContext.window = &window;
   windowContext.cameraController = &camCtrl;
+  windowContext.cameraAnimator = &camAnim;
+  windowContext.cameraRecoveryController = camRecControl.get();
 
   // Here, you tell glfw to give you windowContext instead of window when you will
   // call glfwGetWindowUserPointer in the future
@@ -525,8 +480,12 @@ int main(int argc, char *argv[]) {
     if (f4 && !prevF4) showUI = !showUI;
     prevF4 = f4;
 
-    // ZQSD camera movement
-    camCtrl.update(scene.main_camera, window.handle(), dt);
+    if (camAnim.isActive()) {
+      camAnim.update(scene.main_camera, dt);
+    } else {
+      // ZQSD camera movement
+      camCtrl.update(scene.main_camera, window.handle(), dt);
+    }
 
     int w, h;
     window.getSize(w, h);
