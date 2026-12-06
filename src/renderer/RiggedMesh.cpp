@@ -8,6 +8,11 @@
 #include <assimp/postprocess.h>
 #include <assimp/Importer.hpp>
 #include <fstream>
+#include <map>
+#include <tuple>
+#include <cmath>
+#include <algorithm>
+#include <limits>
 
 using namespace std;
 
@@ -31,6 +36,7 @@ RiggedMesh::RiggedMesh(const std::string &objPath, const std::string &jointsPath
     }
 
     parseMeshes();
+    calculateOneRingConnectivity();
     setupJoints(jointsPath);
     // setupSkinningWeights(weightsPath);
     // setPose(posePath);
@@ -106,31 +112,91 @@ void RiggedMesh::calculateJointsGlobalTransforms(std::vector<glm::mat4> &transfo
 }
 
 void RiggedMesh::moveVertices(float alpha, float beta) {
-      for (int i = 0; i < m_vertices.size(); ++i) {
-        glm::vec3 p0 = m_vertices[i].position;
-        int p_idx = -1;
-        float min_dist = std::numeric_limits<float>::max();
-        for(int j = 0; j < m_deform_pairs.size(); ++j) {
-          float dist = glm::length(p0 - m_deform_pairs[j].first);
-          if (dist < min_dist) {
-            min_dist = dist;
-            p_idx = j;
-          }
-        }
-        if (p_idx > -1){
-          m_vertices[i].position += std::exp(-std::pow(min_dist, 2.0f)*alpha) * (m_deform_pairs[p_idx].second - m_deform_pairs[p_idx].first)*beta;
-        }
+  for (int i = 0; i < m_vertices.size(); ++i) {
+    glm::vec3 p0 = m_vertices[i].position;
+    int p_idx = -1;
+    float min_dist = std::numeric_limits<float>::max();
+    for(int j = 0; j < m_deform_pairs.size(); ++j) {
+      float dist = glm::length(p0 - m_deform_pairs[j].first);
+      if (dist < min_dist) {
+        min_dist = dist;
+        p_idx = j;
       }
-      glNamedBufferData(m_vbo, m_vertices.size() * sizeof(AnimatedVertex), m_vertices.data(), GL_STATIC_DRAW);
     }
+    if (p_idx > -1){
+      m_vertices[i].position += std::exp(-std::pow(min_dist, 2.0f)*alpha) * (m_deform_pairs[p_idx].second - m_deform_pairs[p_idx].first)*beta;
+    }
+  }
+  updateVbo();
+}
 
 void RiggedMesh::restoreOgVertices() {
   for (int i = 0; i < m_vertices.size(); ++i) {
     m_vertices[i].position = m_og_vpos[i];
   }
-  glNamedBufferData(m_vbo, m_vertices.size() * sizeof(AnimatedVertex), m_vertices.data(), GL_STATIC_DRAW);
+  updateVbo();
 }
 
+void RiggedMesh::setConstraints(double handleWeight) {
+  // One handle per deform pair: the welded vertex closest to the pair's old position. The joint lies INSIDE the
+  // body, so the handle vertex must move by the pair's displacement; it must not be moved onto the joint's target.
+  std::map<int, glm::vec3> handleTarget;   // welded id -> target (a later pair wins if two pairs pick the same vertex)
+  for (const auto& pair : m_deform_pairs) {
+    int best = -1;
+    float bestDist2 = std::numeric_limits<float>::max();
+    for (size_t v = 0; v < m_weldedRestPos.size(); ++v) {
+      const glm::vec3 d = m_weldedRestPos[v] - pair.first;
+      const float dist2 = glm::dot(d, d);
+      if (dist2 < bestDist2) {
+        bestDist2 = dist2;
+        best = static_cast<int>(v);
+      }
+    }
+    if (best >= 0) handleTarget[best] = m_weldedRestPos[best] + (pair.second - pair.first);
+  }
+
+  std::vector<int> handles;
+  m_lapTargets.clear();
+  for (const auto& [vertex, target] : handleTarget) {
+    handles.push_back(vertex);
+    m_lapTargets.push_back(target);
+  }
+  laplacian_build(m_lapSystem, m_weldedOneRing, m_weldedRestPos, handles, handleWeight);
+  Log::info("Laplacian deformation: " + std::to_string(handles.size()) + " handles, factorisation " +
+            (m_lapSystem.valid ? "ok" : "FAILED"));
+}
+
+void RiggedMesh::moveVerticesLap() {
+  if (!m_lapSystem.valid) {
+    Log::warn("moveVerticesLap: no valid Laplacian system (call setConstraints(handleWeight) with deform pairs first)");
+    return;
+  }
+  std::vector<glm::vec3> welded;
+  laplacian_solve(m_lapSystem, m_lapTargets, welded);
+  for (size_t i = 0; i < m_vertices.size(); ++i) {
+    m_vertices[i].position = welded[m_weldId[i]];   // every copy of a seam vertex gets the same position
+  }
+  recomputeNormals();
+  updateVbo();
+}
+
+void RiggedMesh::recomputeNormals() {
+  // Smooth normals, accumulated per welded vertex so the shading is continuous across UV seams.
+  std::vector<glm::vec3> acc(m_weldedRestPos.size(), glm::vec3(0.f));
+  for (size_t i = 0; i + 2 < m_indices.size(); i += 3) {
+    const uint32_t a = m_indices[i], b = m_indices[i + 1], c = m_indices[i + 2];
+    const glm::vec3 n = glm::cross(m_vertices[b].position - m_vertices[a].position,
+                                   m_vertices[c].position - m_vertices[a].position);   // length = 2 * area
+    acc[m_weldId[a]] += n;
+    acc[m_weldId[b]] += n;
+    acc[m_weldId[c]] += n;
+  }
+  for (size_t i = 0; i < m_vertices.size(); ++i) {
+    const glm::vec3 n = acc[m_weldId[i]];
+    const float len = glm::length(n);
+    if (len > 1e-12f) m_vertices[i].normal = n / len;
+  }
+}
 
 // ####################
 // ####################
@@ -182,6 +248,48 @@ void RiggedMesh::parseMeshes() {
         baseVertex += mesh->mNumVertices;
     }
     m_indexCount = static_cast<GLsizei>(m_indices.size());
+}
+
+void RiggedMesh::calculateOneRingConnectivity() {
+  // 1) Weld: render vertices at the same position (the copies Assimp makes on UV seams) share one id.
+  std::map<std::tuple<int64_t, int64_t, int64_t>, uint32_t> ids;
+  m_weldId.assign(m_og_vpos.size(), 0);
+  m_weldedRestPos.clear();
+  for (size_t i = 0; i < m_og_vpos.size(); ++i) {
+    const glm::vec3& p = m_og_vpos[i];
+    const auto key = std::make_tuple(std::llround(static_cast<double>(p.x) * 1e6),
+                                     std::llround(static_cast<double>(p.y) * 1e6),
+                                     std::llround(static_cast<double>(p.z) * 1e6));
+    auto it = ids.find(key);
+    if (it == ids.end()) {
+      it = ids.emplace(key, static_cast<uint32_t>(m_weldedRestPos.size())).first;
+      m_weldedRestPos.push_back(p);
+    }
+    m_weldId[i] = it->second;
+  }
+
+  // 2) One-ring connectivity between welded vertices.
+  m_weldedOneRing.assign(m_weldedRestPos.size(), {});
+  auto addEdge = [&](uint32_t u, uint32_t v) {
+    if (u != v) m_weldedOneRing[u].push_back(v);
+  };
+  for (size_t i = 0; i + 2 < m_indices.size(); i += 3) {
+    if (m_indices[i] >= m_weldId.size() || m_indices[i + 1] >= m_weldId.size() || m_indices[i + 2] >= m_weldId.size()) {
+      continue;
+    }
+    const uint32_t a = m_weldId[m_indices[i]];
+    const uint32_t b = m_weldId[m_indices[i + 1]];
+    const uint32_t c = m_weldId[m_indices[i + 2]];
+    addEdge(a, b); addEdge(b, a);
+    addEdge(b, c); addEdge(c, b);
+    addEdge(c, a); addEdge(a, c);
+  }
+  for (auto& neighbors : m_weldedOneRing) {
+    std::sort(neighbors.begin(), neighbors.end());
+    neighbors.erase(std::unique(neighbors.begin(), neighbors.end()), neighbors.end());
+  }
+  Log::info("RiggedMesh: " + std::to_string(m_vertices.size()) + " render vertices, " +
+            std::to_string(m_weldedRestPos.size()) + " welded vertices for the Laplacian deformation");
 }
 
 void RiggedMesh::setupJoints(const std::string &path) {

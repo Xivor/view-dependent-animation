@@ -52,7 +52,7 @@ static void setupGLDebugCallback() {
 }
 
 static bool saveScreenshot(const std::string& path, int x, int y) {
-  constexpr int imageSize = kDrawingSize + 200;
+  constexpr int imageSize = kDrawingSize;
   std::vector<unsigned char> pixels(imageSize * imageSize * 3);
   glPixelStorei(GL_PACK_ALIGNMENT, 1);
   glReadBuffer(GL_BACK);
@@ -113,7 +113,7 @@ static void loadCorrespondences(const std::string& path) {
   }
 }
 
-void setMeshDeformPairs(RiggedMesh* riggedMesh, const glm::mat4& modelMatrix, const std::vector<std::pair<glm::vec3, glm::vec3>>& pairs) {
+void setMeshDeformPairs(RiggedMesh* riggedMesh, const glm::mat4& modelMatrix, const std::vector<std::pair<glm::vec3, glm::vec3>>& pairs, double handleWeight) {
   riggedMesh->m_deform_pairs.clear();
   for (const auto& pair : pairs) {
     glm::mat4 inverseModelMatrix = glm::inverse(modelMatrix);
@@ -121,6 +121,7 @@ void setMeshDeformPairs(RiggedMesh* riggedMesh, const glm::mat4& modelMatrix, co
     glm::vec3 localPos2 = glm::vec3(inverseModelMatrix * glm::vec4(pair.second, 1.0f));
     riggedMesh->m_deform_pairs.emplace_back(localPos1, localPos2);
   }
+  riggedMesh->setConstraints(handleWeight);
 }
 
 
@@ -137,8 +138,10 @@ int main(int argc, char *argv[]) {
     ("H,headless", "prevents window from popping up. Useful for just generating a video")
     ("f,frames", "specify a number of frames to generate", cxxopts::value<int>()->default_value("-1"))
     ("t,target-fps", "target fps of the animation", cxxopts::value<int>()->default_value("-1"))
+    ("c,character", "RaBit character ID", cxxopts::value<std::string>()->default_value("100"))
     ("h,help", "shows usage")
     ("d,debug", "activate debug features");
+  options.parse_positional({"character"});
   auto result = options.parse(argc, argv);
   if (result.count("help")) {
     std::cout << options.help() << std::endl;
@@ -150,8 +153,9 @@ int main(int argc, char *argv[]) {
   int frames = result["frames"].as<int>();
   int targetFps = result["target-fps"].as<int>();
   bool debug = result.count("debug");
+  const std::string characterRoot = "assets/RaBit/" + result["character"].as<std::string>() + "/";
 
-  loadCorrespondences("assets/RaBit/100/contour_keypoint_correspondences.txt");
+  loadCorrespondences(characterRoot + "matches.txt");
 
   if (headless) {
     glfwInit();
@@ -209,7 +213,7 @@ int main(int argc, char *argv[]) {
   // scene.objects.push_back(o);
 
   // add static mouse mesh
-  std::string base_dir = "assets/RaBit/100/3d_model/";
+  std::string base_dir = characterRoot + "3d_model/";
   meshHandle = assets.add(std::make_unique<RiggedMesh>(
                             base_dir + "m.obj", base_dir + "3d_joints.txt", base_dir + "beta.npy",
       base_dir + "pose.npy")
@@ -238,7 +242,7 @@ int main(int argc, char *argv[]) {
 
     // 2d points
     std::map<int, glm::vec2> imageById;
-    std::string path = "assets/RaBit/100/2d_drawing/2d_joints.txt";
+    std::string path = characterRoot + "2d_drawing/2d_joints.txt";
     std::ifstream file(path);
     if (!file.is_open()) {
       Log::error("failed to open joints file " + path);
@@ -475,8 +479,7 @@ int main(int argc, char *argv[]) {
   float  fps      = 0.f;
   bool paused = false;
   bool showUI = true;
-  float deformationAlpha = 2.0f;
-  float deformationBeta = 1.0f;
+  float laplacianHandleWeight = 1.0f;
   // Edge-trigger state for toggle keys
   bool prevF1 = false;
   bool prevF2 = false;
@@ -589,7 +592,7 @@ int main(int argc, char *argv[]) {
     // M - move vertices
     bool currM = glfwGetKey(window.handle(), GLFW_KEY_M) == GLFW_PRESS;
     if (currM && !prevM) {
-      test_mesh->moveVertices();
+      test_mesh->moveVerticesLap();
     }
     prevM = currM;
 
@@ -616,7 +619,7 @@ int main(int argc, char *argv[]) {
     renderer.render(&scene, &window, &cinematic, assets, aspect, dt);
 
     if (screenshotRequested) {
-      constexpr int imageSize = kDrawingSize + 200;
+      constexpr int imageSize = kDrawingSize;
       if (w >= imageSize && h >= imageSize) {
         const int cropX = (w - imageSize) / 2;
         const int cropY = (h - imageSize) / 2;
@@ -650,7 +653,7 @@ int main(int argc, char *argv[]) {
         glm::vec3 targetPos = screenshotProjection.closestProjection(imagePoint, originalPos);
         deformPairs.emplace_back(originalPos, targetPos);
       }
-      setMeshDeformPairs(test_mesh, test_modelMatrix, deformPairs);
+      setMeshDeformPairs(test_mesh, test_modelMatrix, deformPairs, laplacianHandleWeight);
     }
 
     ImGui_ImplOpenGL3_NewFrame();
@@ -662,12 +665,12 @@ int main(int argc, char *argv[]) {
       stats.draw(window, renderer.drawCalls(), assets.meshCount(), fps, assets.get(meshHandle)->getCurrentFrame());
       ShaderManager::drawUI();
       ImGui::Begin("Deformation");
-      bool deformationChanged = ImGui::SliderFloat("Alpha", &deformationAlpha, 0.0f, 10.0f);
-      deformationChanged |= ImGui::SliderFloat("Beta", &deformationBeta, 0.0f, 1.0f);
+      ImGui::SliderFloat("Handle weight", &laplacianHandleWeight, 0.0f, 1.0f);
+      ImGui::SameLine();
+      bool updateConstraints = ImGui::Button("Update constraints");
       ImGui::End();
-      if (deformationChanged) {
-        test_mesh->restoreOgVertices();
-        test_mesh->moveVertices(deformationAlpha, deformationBeta);
+      if (updateConstraints) {
+        test_mesh->setConstraints(laplacianHandleWeight);
       }
     }
     ImGui::Render();
