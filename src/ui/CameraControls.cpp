@@ -21,11 +21,12 @@ void CameraControls::draw(const Window& window, int drawCalls) {
 
     Camera& cam = ctx->scene->main_camera;
 
-    ImGui::SliderFloat(
+    ImGui::InputFloat(
         "Camera FOV",
         &cam.fov,
+        1.0f,
         10.0f,
-        120.0f
+        "%.1f"
     );
 
     ImGui::SliderFloat(

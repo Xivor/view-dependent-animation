@@ -30,7 +30,7 @@ struct Camera {
     glm::vec3 position  {0.f, 1.f, 5.f};
     glm::vec3 target    {0.f, 0.f, 0.f};
     glm::vec3 up        {0.f, 1.f, 0.f};
-    float     fov       = 45.f;  ///< Vertical field of view in degrees.
+    float     fov       = 10.f;  ///< Vertical field of view in degrees.
     float     nearPlane = 0.1f;
     float     farPlane  = 100.f; //100.f
     /// NDC position of the principal point (0,0 = centred). Used to match a recovered camera's intrinsics.

@@ -478,7 +478,7 @@ int main(int argc, char *argv[]) {
   float  fps      = 0.f;
   bool paused = false;
   bool showUI = true;
-  float laplacianHandleWeight = 1.0f;
+  float laplacianHandleWeight = 0.1f;
   // Edge-trigger state for toggle keys
   bool prevF1 = false;
   bool prevF2 = false;
