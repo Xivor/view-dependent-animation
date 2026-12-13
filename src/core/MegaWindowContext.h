@@ -1,6 +1,9 @@
 #pragma once
 
 
+#include "ui/CameraControls.h"
+class CameraAnimator;
+class CameraRecoveryController;
 class CameraController;
 struct Scene;
 class SelectionManager;
@@ -13,4 +16,6 @@ struct MegaWindowContext {
     Window* window = nullptr;
     Scene* scene = nullptr;
     CameraController* cameraController = nullptr;
+  CameraAnimator* cameraAnimator = nullptr;
+  CameraRecoveryController* cameraRecoveryController = nullptr;
 };

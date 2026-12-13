@@ -12,7 +12,10 @@
 #include <cstdio>
 #include <sstream>
 #include <vector>
+#include <Eigen/QR>
+#include <memory>
 
+#include "Eigen/src/Core/Matrix.h"
 #include "core/Log.h"
 #include "core/Window.h"
 #include "core/AssetManager.h"
@@ -29,12 +32,15 @@
 #include "ui/DebugConsole.h"
 #include "ui/RenderStats.h"
 #include "ui/SelectionManager.h"
+#include "ui/CameraControls.h"
 #include "view-dependent-deformations/CameraRecoveryEngine.h"
 #include "view-dependent-deformations/CameraDecomposition.h"
 #include "view-dependent-deformations/CameraPnP.h"
 
 // Side of the square screenshot crop AND of the 2D drawing the camera is fitted to. Keep them identical.
 constexpr int kDrawingSize = 512;
+#include "scene/CameraAnimator.h"
+#include "view-dependent-deformations/CameraRecoveryController.h"
 
 using namespace std;
 
@@ -231,6 +237,9 @@ int main(int argc, char *argv[]) {
   test_modelMatrix = o.transform.matrix();
 
 
+  CameraAnimator camAnim;
+  std::unique_ptr<CameraRecoveryController> camRecControl;
+
   // TEST with hardcoded model / image
   // works only for RiggedMesh
   RiggedMesh *r;
@@ -340,48 +349,35 @@ int main(int argc, char *argv[]) {
 
     std::cout << "Total correspondences: "
               << selectedModelJoints.size() << std::endl;
+    std::vector<Bone> bones = {
+    {0, 1, 0},
+    {1, 2, 0},
+    {2, 6, 0},
+    {6, 7, 0},
+    {4, 5, 0},
+    {13, 14, 0},
+    {8, 9, 0},
+    {10, 11, 0}
+  };
 
-    // Camera with FIXED, ordinary intrinsics: only the pose (rotation + position) is fitted to the correspondences.
-    // (A free DLT also fits the focal length, which bends the perspective to imitate the drawing's distortion.)
-    constexpr int    drawingSize     = kDrawingSize;   // size of the 2D drawing = screenshot crop
-    constexpr double drawingFovDeg   = 30.0;   // vertical FOV spanned by the drawing: smaller = flatter, larger = more perspective
-    const double focalPx = 0.5 * drawingSize / std::tan(0.5 * glm::radians(drawingFovDeg));
-    double fitRmsPx = 0.0;
-    RecoveredCamera rc = fitCameraFixedIntrinsics(selectedModelJoints, selectedImageJoints, focalPx,
-                                                  drawingSize / 2.0, drawingSize / 2.0, &fitRmsPx);
-    if (rc.R.determinant() < 0.0) Log::warn("Fitted camera is mirrored (det(R) < 0): check the 2D/3D joint matching");
-    std::cout << "pose fit with fixed FOV " << drawingFovDeg << " deg: reprojection RMS = " << fitRmsPx << " px" << std::endl;
-
-    glm::mat4 modelMatrix = glm::translate(glm::mat4(1.0f), o.transform.position)
-      * glm::mat4_cast(o.transform.rotation)
-      * glm::scale(glm::mat4(1.0f), o.transform.scale);
-    glm::mat3 modelLinear = glm::mat3(modelMatrix);
-    auto axisToWorld = [&](int row) {   // camera axis (a row of R) from model space to world space
-      glm::vec3 a(rc.R(row, 0), rc.R(row, 1), rc.R(row, 2));
-      return glm::normalize(modelLinear * a);
-    };
-    glm::vec3 cameraPositionLocal(rc.C.x(), rc.C.y(), rc.C.z());
-    glm::vec3 cameraPositionGlobal = glm::vec3(modelMatrix * glm::vec4(cameraPositionLocal, 1.0f));
-    glm::vec3 forwardGlobal = axisToWorld(2);
-    scene.main_camera.position = cameraPositionGlobal;
-    scene.main_camera.target = cameraPositionGlobal + forwardGlobal;   // target is a point, not a direction
-    scene.main_camera.up = -axisToWorld(1);                            // image y points down
-
-    // intrinsics: applied every frame once the window size is known (see the render loop)
-    recoveredFy = rc.K(1, 1);
-    recoveredCx = rc.K(0, 2);
-    recoveredCy = rc.K(1, 2);
-    hasRecoveredIntrinsics = true;
-
-    std::cout << "found camera position: " << glm::to_string(cameraPositionGlobal) << std::endl;
-    std::cout << "found camera direction: " << glm::to_string(forwardGlobal) << std::endl;
+    glm::mat4 model = o.transform.matrix();
+    glm::vec3 rootLocalPos = glm::vec3(modelJointTransforms[0][3]);
+    camRecControl = std::make_unique<CameraRecoveryController>(
+        selectedImageJoints,
+        selectedModelJoints,
+        bones,
+        model,
+        rootLocalPos,
+        512,
+        512
+    );
   }
-
   else {
     //camera
     scene.main_camera.position = {0.f, 1.f, 5.f};
     scene.main_camera.target   = {0.f, 0.f, 0.f};
   }
+
 
   Light light;
 
@@ -399,6 +395,7 @@ int main(int argc, char *argv[]) {
   CameraController camCtrl;
   DebugConsole     console;
   RenderStats      stats;
+  CameraControls   camControls;
   SelectionManager selectionManager{&scene, renderer.renderPipeline(), &assets};
 
   // Compiling shaders
@@ -432,6 +429,8 @@ int main(int argc, char *argv[]) {
   windowContext.selectionManager = &selectionManager;
   windowContext.window = &window;
   windowContext.cameraController = &camCtrl;
+  windowContext.cameraAnimator = &camAnim;
+  windowContext.cameraRecoveryController = camRecControl.get();
 
   // Here, you tell glfw to give you windowContext instead of window when you will
   // call glfwGetWindowUserPointer in the future
@@ -596,8 +595,12 @@ int main(int argc, char *argv[]) {
     }
     prevM = currM;
 
-    // ZQSD camera movement
-    camCtrl.update(scene.main_camera, window.handle(), dt);
+    if (camAnim.isActive()) {
+      camAnim.update(scene.main_camera, dt);
+    } else {
+      // ZQSD camera movement
+      camCtrl.update(scene.main_camera, window.handle(), dt);
+    }
 
     int w, h;
     window.getSize(w, h);
@@ -663,6 +666,7 @@ int main(int argc, char *argv[]) {
       selectionManager.draw();
       console.draw();
       stats.draw(window, renderer.drawCalls(), assets.meshCount(), fps, assets.get(meshHandle)->getCurrentFrame());
+      camControls.draw(window, renderer.drawCalls());
       ShaderManager::drawUI();
       ImGui::Begin("Deformation");
       ImGui::SliderFloat("Handle weight", &laplacianHandleWeight, 0.0f, 1.0f);
