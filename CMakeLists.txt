@@ -71,6 +71,7 @@ set(sources
     ${SOURCE_DIR}/renderer/RenderPipeline.h
     ${SOURCE_DIR}/renderer/RiggedMesh.cpp
     ${SOURCE_DIR}/renderer/RiggedMesh.h
+    ${SOURCE_DIR}/renderer/Deformation.cpp
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryEngine.cpp
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryEngine.h
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryController.cpp

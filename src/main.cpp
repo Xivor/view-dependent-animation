@@ -8,6 +8,10 @@
 #include <imgui_impl_opengl3.h>
 #include <streambuf>
 #include <Eigen/Dense>
+#include <cstdint>
+#include <cstdio>
+#include <sstream>
+#include <vector>
 #include <Eigen/QR>
 #include <memory>
 
@@ -30,6 +34,11 @@
 #include "ui/SelectionManager.h"
 #include "ui/CameraControls.h"
 #include "view-dependent-deformations/CameraRecoveryEngine.h"
+#include "view-dependent-deformations/CameraDecomposition.h"
+#include "view-dependent-deformations/CameraPnP.h"
+
+// Side of the square screenshot crop AND of the 2D drawing the camera is fitted to. Keep them identical.
+constexpr int kDrawingSize = 512;
 #include "scene/CameraAnimator.h"
 #include "view-dependent-deformations/CameraRecoveryController.h"
 
@@ -48,6 +57,78 @@ static void setupGLDebugCallback() {
      }, nullptr);
 }
 
+static bool saveScreenshot(const std::string& path, int x, int y) {
+  constexpr int imageSize = kDrawingSize;
+  std::vector<unsigned char> pixels(imageSize * imageSize * 3);
+  glPixelStorei(GL_PACK_ALIGNMENT, 1);
+  glReadBuffer(GL_BACK);
+  glReadPixels(x, y, imageSize, imageSize, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+
+  const uint32_t rowSize = (imageSize * 3 + 3) & ~3u;
+  const uint32_t dataSize = rowSize * imageSize;
+  unsigned char header[54] = {'B', 'M'};
+  auto put32 = [&](int offset, uint32_t value) {
+    for (int i = 0; i < 4; ++i) header[offset + i] = (value >> (8 * i)) & 0xFF;
+  };
+  put32(2, 54 + dataSize);
+  put32(10, 54);
+  put32(14, 40);
+  put32(18, imageSize);
+  put32(22, imageSize);
+  header[26] = 1;
+  header[28] = 24;
+  put32(34, dataSize);
+
+  std::ofstream file(path, std::ios::binary);
+  if (!file) return false;
+  file.write(reinterpret_cast<const char*>(header), sizeof(header));
+  std::vector<unsigned char> row(rowSize, 0);
+  for (int rowIndex = 0; rowIndex < imageSize; ++rowIndex) {
+    for (int column = 0; column < imageSize; ++column) {
+      const size_t source = (static_cast<size_t>(rowIndex) * imageSize + column) * 3;
+      row[column * 3] = pixels[source + 2];
+      row[column * 3 + 1] = pixels[source + 1];
+      row[column * 3 + 2] = pixels[source];
+    }
+    file.write(reinterpret_cast<const char*>(row.data()), rowSize);
+  }
+  return static_cast<bool>(file);
+}
+
+RiggedMesh* test_mesh;
+glm::mat4 test_modelMatrix;
+std::vector<std::pair<glm::vec2, glm::vec2>> correspondences = {};
+
+static void loadCorrespondences(const std::string& path) {
+  std::ifstream file(path);
+  if (!file.is_open()) {
+    Log::error("failed to open correspondences file " + path);
+    return;
+  }
+
+  std::string line;
+  while (std::getline(file, line)) {
+    std::stringstream stream(line);
+    float firstX, firstY, secondX, secondY;
+    std::string separator;
+    if (stream >> firstX >> firstY >> separator >> secondX >> secondY &&
+        separator == "->") {
+      correspondences.emplace_back(glm::vec2(firstX, firstY),
+                                   glm::vec2(secondX, secondY));
+    }
+  }
+}
+
+void setMeshDeformPairs(RiggedMesh* riggedMesh, const glm::mat4& modelMatrix, const std::vector<std::pair<glm::vec3, glm::vec3>>& pairs, double handleWeight) {
+  riggedMesh->m_deform_pairs.clear();
+  for (const auto& pair : pairs) {
+    glm::mat4 inverseModelMatrix = glm::inverse(modelMatrix);
+    glm::vec3 localPos1 = glm::vec3(inverseModelMatrix * glm::vec4(pair.first, 1.0f));
+    glm::vec3 localPos2 = glm::vec3(inverseModelMatrix * glm::vec4(pair.second, 1.0f));
+    riggedMesh->m_deform_pairs.emplace_back(localPos1, localPos2);
+  }
+  riggedMesh->setConstraints(handleWeight);
+}
 
 
 int main(int argc, char *argv[]) {
@@ -63,8 +144,10 @@ int main(int argc, char *argv[]) {
     ("H,headless", "prevents window from popping up. Useful for just generating a video")
     ("f,frames", "specify a number of frames to generate", cxxopts::value<int>()->default_value("-1"))
     ("t,target-fps", "target fps of the animation", cxxopts::value<int>()->default_value("-1"))
+    ("c,character", "RaBit character ID", cxxopts::value<std::string>()->default_value("100"))
     ("h,help", "shows usage")
     ("d,debug", "activate debug features");
+  options.parse_positional({"character"});
   auto result = options.parse(argc, argv);
   if (result.count("help")) {
     std::cout << options.help() << std::endl;
@@ -76,6 +159,9 @@ int main(int argc, char *argv[]) {
   int frames = result["frames"].as<int>();
   int targetFps = result["target-fps"].as<int>();
   bool debug = result.count("debug");
+  const std::string characterRoot = "assets/RaBit/" + result["character"].as<std::string>() + "/";
+
+  loadCorrespondences(characterRoot + "matches.txt");
 
   if (headless) {
     glfwInit();
@@ -101,13 +187,13 @@ int main(int argc, char *argv[]) {
   // creating the skybox
   staticMeshData = Geometry::makeCube();
   meshHandle = assets.add(std::make_unique<StaticMesh>(staticMeshData.vertices, staticMeshData.indices));
-  sk[PassTag::Hybrid] = ShaderKey{"static_mesh.vert", "hybrid_skybox.frag"};
+  sk[PassTag::Hybrid] = ShaderKey{"static_mesh.vert", "skybox_black.frag"};
   Object sb = Object{sk};
   sb.meshHandle = meshHandle;
   scene.m_skybox = &sb;
 
-  ShaderKey debugBoneShaderKey = ShaderKey{ "debug_bone.vert", "debug_bone.frag"};
-  ShaderManager::load(debugBoneShaderKey);
+  // ShaderKey debugBoneShaderKey = ShaderKey{ "debug_bone.vert", "debug_bone.frag"};
+  // ShaderManager::load(debugBoneShaderKey);
   ShaderKey jointShaderKey = ShaderKey{ "joint_hybrid.vert", "joint_hybrid.frag"};
   ShaderManager::load(jointShaderKey);
 
@@ -120,47 +206,36 @@ int main(int argc, char *argv[]) {
   // obj.transform.scale = glm::vec3(100.f);
   // scene.objects.push_back(obj);
 
-  // add animated tai lung
-  meshHandle = assets.add(std::make_unique<SmearMesh>("assets/meshes/tai lung melee with anim/tai lung melee with anim.fbx"));
-  sk = assets.get(meshHandle)->shaderKeysMap();
-  // sk[PassTag::Hybrid] = ShaderKey{"hybrid_smear.vert", "hybrid_toon_shading.frag"};
+  // // add animated tai lung
+  // meshHandle = assets.add(std::make_unique<SmearMesh>("assets/meshes/tai lung melee with anim/tai lung melee with anim.fbx"));
+  // sk = assets.get(meshHandle)->shaderKeysMap();
+  // // sk[PassTag::Hybrid] = ShaderKey{"hybrid_smear.vert", "hybrid_toon_shading.frag"};
 
-  Object o = Object{sk};
-  o.meshHandle       = meshHandle;
-  o.material.color   = {0.85f, 0.7f, 0.55f};
-  o.transform.scale  = glm::vec3(.02f);
-  o.transform.position = glm::vec3(3.f, 2.f, 0.f);
-  scene.objects.push_back(o);
+  // Object o = Object{sk};
+  // o.meshHandle       = meshHandle;
+  // o.material.color   = {0.85f, 0.7f, 0.55f};
+  // o.transform.scale  = glm::vec3(.02f);
+  // o.transform.position = glm::vec3(3.f, 2.f, 0.f);
+  // scene.objects.push_back(o);
 
   // add static mouse mesh
-  std::string base_dir = "assets/RaBit/100/3d_model/";
+  std::string base_dir = characterRoot + "3d_model/";
   meshHandle = assets.add(std::make_unique<RiggedMesh>(
                             base_dir + "m.obj", base_dir + "3d_joints.txt", base_dir + "beta.npy",
       base_dir + "pose.npy")
   );
   sk = assets.get(meshHandle)->shaderKeysMap();
 
-  o = Object{sk};
+  Object o = Object{sk};
   o.meshHandle       = meshHandle;
   o.material.color   = {0.85f, 0.7f, 0.55f};
   o.transform.scale  = glm::vec3(5.0f);
   o.transform.position = glm::vec3(0.f, 2.f, 0.f);
   scene.objects.push_back(o);
-  // {
-  //   constexpr int   GRID    = 3;//5
-  //   constexpr float SPACING = 2.0f;
-  //   constexpr float OFFSET  = (GRID - 1) * SPACING * 0.5f;
-  //   for (int row = 0; row < GRID; row++) {
-  //     for (int col = 0; col < GRID; col++) {
-  //       Object o = Object{sk};
-  //       o.meshHandle       = meshHandle;
-  //       o.material.color   = {0.85f, 0.7f, 0.55f};
-  //       o.transform.scale  = glm::vec3(0.01f);
-  //       o.transform.position = glm::vec3(col * SPACING - OFFSET, 0.f, row * SPACING - OFFSET);
-  //       scene.objects.push_back(o);
-  //     }
-  //   }
-  // }
+
+  test_mesh = dynamic_cast<RiggedMesh*>(assets.get(meshHandle));
+  test_modelMatrix = o.transform.matrix();
+
 
   CameraAnimator camAnim;
   std::unique_ptr<CameraRecoveryController> camRecControl;
@@ -168,13 +243,15 @@ int main(int argc, char *argv[]) {
   // TEST with hardcoded model / image
   // works only for RiggedMesh
   RiggedMesh *r;
+  bool hasRecoveredIntrinsics = false;   // focal length / principal point, in pixels of the 2D drawing
+  double recoveredFy = 0.0, recoveredCx = 0.0, recoveredCy = 0.0;
   if ((r = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))) != nullptr) {
     CameraRecoveryEngine camRecEngine;
     std::vector<glm::mat4> modelJointTransforms = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))->m_joint_transforms; // HACK changing the type of mesh breaks this
 
     // 2d points
     std::map<int, glm::vec2> imageById;
-    std::string path = "assets/RaBit/100/2d_drawing/2d_joints.txt";
+    std::string path = characterRoot + "2d_drawing/2d_joints.txt";
     std::ifstream file(path);
     if (!file.is_open()) {
       Log::error("failed to open joints file " + path);
@@ -401,11 +478,20 @@ int main(int argc, char *argv[]) {
   float  fps      = 0.f;
   bool paused = false;
   bool showUI = true;
+  float laplacianHandleWeight = 0.1f;
   // Edge-trigger state for toggle keys
   bool prevF1 = false;
   bool prevF2 = false;
   bool prevF3 = false;
   bool prevF4 = false;
+  bool prevF5 = false;
+  bool prevF6 = false;
+  bool prevP = false;
+  bool prevK = false;
+  bool prevM = false;
+  bool screenshotRequested = false;
+  int screenshotCount = 0;
+  CameraImageProjection screenshotProjection;
 
   // Record animation
   int vid_w = 1280;
@@ -480,6 +566,35 @@ int main(int argc, char *argv[]) {
     if (f4 && !prevF4) showUI = !showUI;
     prevF4 = f4;
 
+    // F5 - restore vertices
+    bool f5 = glfwGetKey(window.handle(), GLFW_KEY_F5) == GLFW_PRESS;
+    if (f5 && !prevF5) {
+      test_mesh->restoreOgVertices();
+    }
+    prevF5 = f5;
+
+    // F6 - toggle wireframe (applied by the Renderer, only to the scene meshes)
+    bool f6 = glfwGetKey(window.handle(), GLFW_KEY_F6) == GLFW_PRESS;
+    if (f6 && !prevF6) renderer.wireframe = !renderer.wireframe;
+    prevF6 = f6;
+
+    // P - take screenshot of the current frame
+    bool currP = glfwGetKey(window.handle(), GLFW_KEY_P) == GLFW_PRESS;
+    if (currP && !prevP) screenshotRequested = true;
+    prevP = currP;
+
+    // K - toggle keypoints (applied by the Renderer, only to the scene meshes)
+    bool currK = glfwGetKey(window.handle(), GLFW_KEY_K) == GLFW_PRESS;
+    if (currK && !prevK) renderer.showKeypoints = !renderer.showKeypoints;
+    prevK = currK;
+
+    // M - move vertices
+    bool currM = glfwGetKey(window.handle(), GLFW_KEY_M) == GLFW_PRESS;
+    if (currM && !prevM) {
+      test_mesh->moveVerticesLap();
+    }
+    prevM = currM;
+
     if (camAnim.isActive()) {
       camAnim.update(scene.main_camera, dt);
     } else {
@@ -491,7 +606,58 @@ int main(int argc, char *argv[]) {
     window.getSize(w, h);
 
     float aspect = (h > 0) ? static_cast<float>(w) / static_cast<float>(h) : 1.f;
+
+    // Match the recovered intrinsics. The screenshot is a centred imageSize x imageSize crop of the framebuffer at
+    // 1:1 pixel scale, so the focal length in pixels fixes the vertical FOV for the full framebuffer height.
+    // imageSize must equal the size of the 2D drawing the DLT was fitted on (same value as the screenshot crop).
+    if (hasRecoveredIntrinsics && h > 0) {
+      constexpr int imageSize = kDrawingSize;
+      const double cropX = (w - imageSize) / 2.0;
+      const double cropY = (h - imageSize) / 2.0;
+      scene.main_camera.fov = static_cast<float>(glm::degrees(2.0 * std::atan(h / (2.0 * recoveredFy))));
+      scene.main_camera.principalPointNdc = glm::vec2(
+        static_cast<float>(2.0 * (cropX + recoveredCx) / w - 1.0),
+        static_cast<float>(2.0 * (cropY + imageSize - recoveredCy) / h - 1.0));
+    }
     renderer.render(&scene, &window, &cinematic, assets, aspect, dt);
+
+    if (screenshotRequested) {
+      constexpr int imageSize = kDrawingSize;
+      if (w >= imageSize && h >= imageSize) {
+        const int cropX = (w - imageSize) / 2;
+        const int cropY = (h - imageSize) / 2;
+        screenshotProjection.viewMatrix = scene.main_camera.view();
+        screenshotProjection.projectionMatrix = scene.main_camera.projection(aspect);
+        screenshotProjection.framebufferSize = {w, h};
+        screenshotProjection.cropOrigin = {cropX, h - cropY - imageSize};
+        screenshotProjection.imageSize = {imageSize, imageSize};
+        screenshotProjection.target = scene.main_camera.target;
+        screenshotProjection.depthValues.resize(imageSize * imageSize);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, renderer.renderPipeline()->getPassFbo("Hybrid Render Pass"));
+        glReadPixels(cropX, cropY, imageSize, imageSize, GL_DEPTH_COMPONENT, GL_FLOAT,
+               screenshotProjection.depthValues.data());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+        char filename[64];
+        std::snprintf(filename, sizeof(filename), "screenshot_%03d.bmp", screenshotCount++);
+        if (saveScreenshot(filename, cropX, cropY)) {
+          Log::info(std::string("Saved screenshot: ") + filename);
+        } else {
+          Log::error(std::string("Could not write screenshot: ") + filename);
+        }
+      } else {
+        Log::warn("Screenshot needs a framebuffer of at least 512x512 pixels");
+      }
+      screenshotRequested = false;
+
+      std::vector<std::pair<glm::vec3, glm::vec3>> deformPairs;
+      for(const auto& [imagePoint, modelPoint] : correspondences) {
+        glm::vec3 originalPos = screenshotProjection.backToSpace(modelPoint);
+        glm::vec3 targetPos = screenshotProjection.closestProjection(imagePoint, originalPos);
+        deformPairs.emplace_back(originalPos, targetPos);
+      }
+      setMeshDeformPairs(test_mesh, test_modelMatrix, deformPairs, laplacianHandleWeight);
+    }
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
@@ -502,6 +668,14 @@ int main(int argc, char *argv[]) {
       stats.draw(window, renderer.drawCalls(), assets.meshCount(), fps, assets.get(meshHandle)->getCurrentFrame());
       camControls.draw(window, renderer.drawCalls());
       ShaderManager::drawUI();
+      ImGui::Begin("Deformation");
+      ImGui::SliderFloat("Handle weight", &laplacianHandleWeight, 0.0f, 1.0f);
+      ImGui::SameLine();
+      bool updateConstraints = ImGui::Button("Update constraints");
+      ImGui::End();
+      if (updateConstraints) {
+        test_mesh->setConstraints(laplacianHandleWeight);
+      }
     }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
