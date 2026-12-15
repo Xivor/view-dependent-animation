@@ -328,18 +328,17 @@ int main(int argc, char *argv[]) {
     std::vector<glm::mat4> modelJointTransforms = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))->skeleton().bindGlobal; // HACK changing the type of mesh breaks this
 
     // 2d points
-    std::map<int, glm::vec2> imageById;
+    struct ImageJoint {
+      glm::vec2 position;
+      int status;
+    };
+    std::map<int, ImageJoint> imageById;
     std::string path = characterRoot + "2d_drawing/2d_joints.txt";
     std::ifstream file(path);
     if (!file.is_open()) {
       Log::error("failed to open joints file " + path);
     }
     std::string line;
-    struct ImageJoint {
-      glm::vec2 position;
-      int status;
-    };
-    std::map<int, ImageJoint> imageById;
     while (std::getline(file, line)) {
       if (line.empty() || line[0] == '#')
         continue;

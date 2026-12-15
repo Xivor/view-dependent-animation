@@ -9,7 +9,6 @@
 #include <assimp/postprocess.h>
 #include <assimp/Importer.hpp>
 #include <fstream>
-#include EAD
 #include <stdexcept>
 #include <map>
 #include <tuple>
@@ -572,7 +571,7 @@ void RiggedMesh::setupJoints(const std::string &path) {
     bi.index = index;
     bi.finalTransformationMatrix = transform;
     m_bonesInfo.push_back(bi);
-    m_joint_transforms.push_back(transform);
+    // m_joint_transforms.push_back(transform);
   }
   // m_joint_transforms.resize(m_bonesInfo.size());
   // std::vector<glm::mat4> transforms;

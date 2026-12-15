@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "renderer/Deformation.h"
+#include "renderer/AnimatedMesh.h"
 
 
 // TODO define this struct in a more appropriate place (Mesh.h?)
@@ -17,8 +18,20 @@ struct Vertex {
   glm::vec3 position;
   glm::vec3 normal;
   glm::vec2 uv;
-}; // since SkinningController already deals with the vertex weights, we don't need the bloated AnimatedVertex
 
+  // TODO temporary and must be removed in later versions
+  std::array<unsigned int,MAX_NUM_BONES_PER_VERTEX> bonesIDs = {0,0,0,0};
+  std::array<float, MAX_NUM_BONES_PER_VERTEX> weights = {0,0,0,0};
+  void addBoneData(unsigned int boneID, float weight) {
+    for (unsigned int i = 0; i < MAX_NUM_BONES_PER_VERTEX; i++) {
+      if (weights[i] == 0.0f) {
+        bonesIDs[i] = boneID;
+        weights[i]  = weight;
+        return;
+      }
+    }
+  } // since SkinningController already deals with the vertex weights, we don't need the bloated AnimatedVertex
+};
 
 // TODO this class and AnimatedMesh have some DISGUSTING code duplication. This ends up as technical debt for solving later.
 // NOTE throughout the code for this class, the words "joint" and "bone" come up, but they actually mean the same thing
@@ -42,19 +55,6 @@ class RiggedMesh : public Mesh {
     //         // for m_bonesInfo? -> my theory is that actually offsetMatrix is
     //         // just a translation for the bone (local space), and m_joint_transforms may be the final world transformation
 
-
-  protected:
-    Skeleton m_skeleton;
-    SkinningController m_skinningController;
-
-    // Assimp
-    const aiScene *m_scene = nullptr;
-    Assimp::Importer m_importer;
-
-    std::vector<Vertex> m_bindVertices;
-    std::vector<Vertex> m_vertices = {};
-    std::vector<uint32_t> m_indices = {};
-    // std::vector<glm::mat4> m_joints_local_rotations = {};
     void moveVertices(float alpha = 2.0f, float beta = 1.0f);
     void restoreOgVertices();
     void setConstraints(double handleWeight);
@@ -79,6 +79,19 @@ class RiggedMesh : public Mesh {
     std::vector<glm::vec3> m_weldedRestPos = {};                  // rest position of each welded vertex
     std::vector<std::vector<uint32_t>> m_weldedOneRing = {};      // neighbours of each welded vertex
     std::vector<glm::mat4> m_joints_local_rotations = {};
+
+  protected:
+    Skeleton m_skeleton;
+    SkinningController m_skinningController;
+
+    // Assimp
+    const aiScene *m_scene = nullptr;
+    Assimp::Importer m_importer;
+
+    std::vector<Vertex> m_bindVertices;
+    std::vector<Vertex> m_vertices = {};
+    std::vector<uint32_t> m_indices = {};
+    // std::vector<glm::mat4> m_joints_local_rotations = {};
     GLuint m_vao = 0, m_vbo = 0, m_ebo = 0;
     // GLuint bones_data_ssbo = 0;
     GLuint m_textureID = 0;
