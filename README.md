@@ -39,6 +39,11 @@ The dataset used for this project was [3DBiCar](https://gaplab.cuhk.edu.cn/proje
 
 - **DLT and PnP camera retrieval** - Two distinct methods to retrieve the camera's position and orientation, each one with its strengths and weaknessess, to match the view depicted in the reference image. A interactive user interface was created to use both methods with some parameter tuning and smooth camera transitions.
 
+- **Keypoints Matching** - In the [Find_matches.ipynb](jupyter_notebooks/Find_matches.ipynb) a pipeline uses [DIFT](https://github.com/Tsingularity/dift) approach with a proposed metric for semantic correspondence between points in a screenshot of the 3D model and the 2D drawing, automatically proposing pairs of deformation keypoints. The user can also directly add and remove pairs of keypoints in the interactive widget.
+
+- **Deformation** - The pairs of keypoints are projected in space using the camera found (blue points are the orignal points on the mesh and red points are the target points for deformation). By pressing key *P*, Laplacian surface editing is applied to deform the mesh. The general weight of the constraints used for the Laplace editing can also be chosen by the user in a interactive slider.
+
+
 ## Getting started
 
 ### Prerequisites
