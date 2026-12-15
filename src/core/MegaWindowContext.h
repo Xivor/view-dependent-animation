@@ -11,11 +11,13 @@ class Renderer;
 class Window;
 
 struct MegaWindowContext {
-    Renderer* renderer = nullptr;
-    SelectionManager* selectionManager = nullptr;
-    Window* window = nullptr;
-    Scene* scene = nullptr;
-    CameraController* cameraController = nullptr;
+  Renderer* renderer = nullptr;
+  SelectionManager* selectionManager = nullptr;
+  Window* window = nullptr;
+  Scene* scene = nullptr;
+  CameraController* cameraController = nullptr;
   CameraAnimator* cameraAnimator = nullptr;
   CameraRecoveryController* cameraRecoveryController = nullptr;
+
+  bool cameraRecovered = false;
 };

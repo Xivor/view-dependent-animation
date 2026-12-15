@@ -23,6 +23,18 @@ struct CameraImageProjection {
     glm::vec3 closestProjection(const glm::vec2& pixel, const glm::vec3& worldPoint) const;
 };
 
+struct CameraIntrinsics {
+  float fx = 0.0f;
+  float fy = 0.0f;
+  float skew = 0.0f;
+
+  float cx = 0.0f;
+  float cy = 0.0f;
+
+  int imageWidth = 0;
+  int imageHeight = 0;
+};
+
 /**
  * @brief A perspective camera defined by position, target, and field of view.
  */
@@ -40,11 +52,26 @@ struct Camera {
     /// NDC position of the principal point (0,0 = centred). Used to match a recovered camera's intrinsics.
     glm::vec2 principalPointNdc{0.f};
 
-    /**
-     * @brief Computes the view matrix (world → camera space).
-     * @return Column-major view matrix.
-     */
-    glm::mat4 view() const;
+  CameraIntrinsics recoveredIntrinsics;
+
+  bool hasRecoveredIntrinsics = false;
+  bool useRecoveredIntrinsics = false;
+
+  void setRecoveredIntrinsics(
+    const CameraIntrinsics& intrinsics,
+    bool enable = true
+  );
+
+  void clearRecoveredIntrinsics() {
+    useRecoveredIntrinsics = false;
+  }
+
+
+  /**
+   * @brief Computes the view matrix (world → camera space).
+   * @return Column-major view matrix.
+   */
+  glm::mat4 view() const;
 
     /**
      * @brief Computes the projection matrix (camera → clip space).

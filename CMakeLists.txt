@@ -76,8 +76,17 @@ set(sources
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryEngine.h
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryController.cpp
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryController.h
+    ${SOURCE_DIR}/view-dependent-deformations/ViewDependentPoseProjector.cpp
+    ${SOURCE_DIR}/view-dependent-deformations/ViewDependentPoseProjector.h
     ${SOURCE_DIR}/scene/CameraAnimator.cpp
     ${SOURCE_DIR}/scene/CameraAnimator.h
+    ${SOURCE_DIR}/animation/Skeleton.cpp
+    ${SOURCE_DIR}/animation/Skeleton.h
+    ${SOURCE_DIR}/animation/SkinningController.cpp
+    ${SOURCE_DIR}/animation/SkinningController.h
+    ${SOURCE_DIR}/animation/skinning_weight_generation/DistanceBasedWeightGenerator.cpp
+    ${SOURCE_DIR}/animation/skinning_weight_generation/DistanceBasedWeightGenerator.h
+    ${SOURCE_DIR}/animation/skinning_weight_generation/SkinningWeightGenerator.h
     src/core/MegaWindowContext.h
     src/scene/Scene.cpp
 )
