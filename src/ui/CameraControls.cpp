@@ -21,36 +21,34 @@ void CameraControls::draw(const Window& window, int drawCalls) {
 
     Camera& cam = ctx->scene->main_camera;
 
-    ImGui::SliderFloat(
-        "Camera FOV",
-        &cam.fov,
-        10.0f,
-        120.0f
-    );
+    if (!cam.useRecoveredIntrinsics) {
+      ImGui::SliderFloat("Camera FOV", &cam.fov, 10.0f, 120.0f);
+    } else {
+      ImGui::TextDisabled("Using DLT camera intrinsics");
+    }
 
-    ImGui::SliderFloat(
-        "Transition duration",
-        &transitionDuration,
-        0.1f,
-        5.0f
-    );
+    ImGui::SliderFloat("Transition duration", &transitionDuration, 0.1f, 5.0f);
+
+    ImGui::Checkbox("Use RANSAC", &useRansac);
+    if (ImGui::Checkbox("Use DLT camera intrinsics", &useDLTIntrinsics)) {
+      if (cam.hasRecoveredIntrinsics) cam.useRecoveredIntrinsics = useDLTIntrinsics;
+    }
 
     ImGui::Separator();
 
     if (ctx->cameraRecoveryController && ctx->cameraAnimator) {
         if (ImGui::Button("Recover camera (DLT)")) {
-          ctx->cameraRecoveryController->recoverDLT(
-            cam,
-            *ctx->cameraAnimator,
-            transitionDuration
+          ctx->cameraRecovered = ctx->cameraRecoveryController->recoverDLT(
+            cam, *ctx->cameraAnimator, transitionDuration,
+            useDLTIntrinsics
           );
         }
         if (ImGui::Button("Recover camera (PnP)")) {
-          ctx->cameraRecoveryController->recoverPnP(
+          ctx->cameraRecovered = ctx->cameraRecoveryController->recoverPnP(
             cam,
             *ctx->cameraAnimator,
             transitionDuration,
-            false
+            useRansac
           );
         }
         if (ctx->cameraAnimator->isActive()) {

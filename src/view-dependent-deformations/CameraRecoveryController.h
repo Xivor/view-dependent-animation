@@ -29,10 +29,21 @@ public:
     bool recoverDLT(
         Camera& camera,
         CameraAnimator& animator,
-        float transitionDuration
+        float transitionDuration,
+        bool useFoundIntrinsics = false
     );
 
+    const Eigen::Matrix<double, 3, 4>& getProjectionMatrix() const { return projectionMatrix; }
+    bool hasProjectionMatrix() const { return hasProjectionMatrix_; }
+
     void setModelToWorld(const glm::mat4& transform);
+
+    void setInputData(
+      const std::vector<glm::vec2>& imagePoints,
+      const std::vector<glm::vec3>& modelPoints,
+      const std::vector<Bone>& bones
+    );
+    void setRootLocal(const glm::vec3& rootLocal) {rootLocal_ = rootLocal;}
 
 private:
 
@@ -45,6 +56,10 @@ private:
     glm::mat4 modelToWorld_{1.0f};
     glm::vec3 rootLocal_{0.0f};
 
+    Eigen::Matrix<double, 3, 4> projectionMatrix;
+    bool hasProjectionMatrix_ = false;
+
     int imageWidth_;
     int imageHeight_;
+
 };

@@ -75,6 +75,8 @@ set(sources
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryEngine.h
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryController.cpp
     ${SOURCE_DIR}/view-dependent-deformations/CameraRecoveryController.h
+    ${SOURCE_DIR}/view-dependent-deformations/ViewDependentPoseProjector.cpp
+    ${SOURCE_DIR}/view-dependent-deformations/ViewDependentPoseProjector.h
     ${SOURCE_DIR}/scene/CameraAnimator.cpp
     ${SOURCE_DIR}/scene/CameraAnimator.h
     src/core/MegaWindowContext.h

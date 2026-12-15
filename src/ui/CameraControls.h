@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ui/SelectionManager.h>
+
 struct Scene;
 class Window;
 
@@ -10,4 +12,6 @@ void draw(const Window& window, int drawCalls);
 
   private:
     float transitionDuration = 1.5f;
+    bool useRansac = false;
+    bool useDLTIntrinsics = true;
 };

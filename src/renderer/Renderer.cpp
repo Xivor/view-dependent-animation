@@ -158,8 +158,8 @@ void Renderer::render(Scene* scene,Window* window, Cinematic* cinematic, const A
           }
         } else if (riggedMesh) {
           glm::mat4 objModelMatrix = obj.transform.matrix();
-          for (int j = 0; j < riggedMesh->m_joint_transforms.size(); ++j) {
-            glm::mat4 transform = riggedMesh->m_joint_transforms[j];
+          for (int j = 0; j < riggedMesh->skeleton().jointGlobal.size(); ++j) {
+            glm::mat4 transform = riggedMesh->skeleton().jointGlobal[j];
             glm::vec3 jointLocalPos = glm::vec3(transform[3]);
             glm::vec3 jointWorldPos = glm::vec3(objModelMatrix * glm::vec4(jointLocalPos, 1.0f));
             glm::mat4 model = glm::translate(glm::mat4(1.0f), jointWorldPos);
@@ -168,6 +168,19 @@ void Renderer::render(Scene* scene,Window* window, Cinematic* cinematic, const A
             glDrawArrays(GL_POINTS, 0, 1);
           }
         }
+      }
+      for (std::size_t i = 0; i < scene->debugPoints.size(); ++i) {
+        const DebugPoint& point = scene->debugPoints[i];
+        glm::mat4 model = glm::translate(
+          glm::mat4(1.0f),
+          point.position
+        );
+        jointShader.set("model", model);
+        jointShader.set("jointColor", point.color);
+        jointShader.set("pointSize", point.size);
+        jointShader.set("objectId", 0u);
+        jointShader.set("jointId", static_cast<unsigned int>(i));
+        glDrawArrays(GL_POINTS, 0, 1);
       }
       glBindVertexArray(0);
       glDeleteVertexArrays(1, &vao);

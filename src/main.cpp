@@ -32,8 +32,17 @@
 #include "view-dependent-deformations/CameraRecoveryEngine.h"
 #include "scene/CameraAnimator.h"
 #include "view-dependent-deformations/CameraRecoveryController.h"
+#include "view-dependent-deformations/ViewDependentPoseProjector.h"
+
+using glm::vec2;
 
 using namespace std;
+
+struct JointCorrespondence {
+  int modelJointId;
+  int imageJointId;
+  glm::vec2 imagePosition;
+};
 
 static void setupGLDebugCallback() {
   glEnable(GL_DEBUG_OUTPUT);
@@ -48,6 +57,72 @@ static void setupGLDebugCallback() {
      }, nullptr);
 }
 
+// TODO move this to a better place
+static bool projectModelPoint(const Eigen::Matrix<double, 3, 4>& P, const glm::vec3& modelPoint, glm::vec2& imagePoint) {
+    Eigen::Vector4d X(modelPoint.x, modelPoint.y, modelPoint.z, 1.0);
+    Eigen::Vector3d projected = P * X;
+    if (!projected.allFinite() || std::abs(projected.z()) < 1e-10) {
+      return false;
+    }
+    imagePoint = glm::vec2(static_cast<float>(projected.x() / projected.z()), static_cast<float>(projected.y() / projected.z()));
+    return std::isfinite(imagePoint.x) && std::isfinite(imagePoint.y);
+}
+
+// TODO same thing for this one
+static void updateBackProjectionTargets(Scene& scene, RiggedMesh& riggedMesh,
+                                        const Eigen::Matrix<double, 3, 4>& P,
+                                        const std::vector<JointCorrespondence>& correspondences,
+                                        const glm::mat4& modelToWorld,
+                                        float thresholdPixels) {
+    // Remove targets from the previous computation.
+    scene.debugPoints.clear();
+
+    auto& skeleton = riggedMesh.skeleton();
+    int selectedCount = 0;
+    for (const JointCorrespondence& correspondence : correspondences) {
+        int jointIndex = skeleton.findJoint(correspondence.modelJointId);
+        if (jointIndex < 0) {
+            std::cerr << "Unknown model joint: " << correspondence.modelJointId << std::endl;
+            continue;
+        }
+        glm::vec3 currentModelPosition = glm::vec3(skeleton.jointGlobal[jointIndex][3]);
+        glm::vec2 projectedImagePosition;
+        if (!projectModelPoint(P, currentModelPosition, projectedImagePosition)) {
+            continue;
+        }
+
+        const glm::vec2& annotatedImagePosition = correspondence.imagePosition;
+        float pixelError = glm::length(projectedImagePosition - annotatedImagePosition);
+
+        // std::cout
+        //     << "Joint " << correspondence.modelJointId
+        //     << " -> Image joint " << correspondence.imageJointId
+        //     << " | Error: " << pixelError << " pixels"
+        //     << std::endl;
+
+        if (pixelError <= thresholdPixels)
+            continue;
+        glm::vec3 targetModelPosition;
+        bool success = ViewDependentPoseProjector::closestPointOnRay(P, annotatedImagePosition, currentModelPosition, targetModelPosition);
+        if (!success) {
+            std::cerr << "Could not back-project joint " << correspondence.modelJointId << std::endl;
+            continue;
+        }
+        glm::vec3 targetWorldPosition = glm::vec3(modelToWorld * glm::vec4(targetModelPosition, 1.0f));
+        scene.debugPoints.push_back({targetWorldPosition, glm::vec3(1.0f, 0.0f, 1.0f),});
+        selectedCount++;
+
+        // std::cout
+        //     << "  TARGET SELECTED\n"
+        //     << "  Pixel error: " << pixelError << "\n"
+        //     << "  Current 3D position: "
+        //     << glm::to_string(currentModelPosition) << "\n"
+        //     << "  Target 3D position: "
+        //     << glm::to_string(targetModelPosition) << "\n"
+        //     << std::endl;
+    }
+    std::cout << "\nBack-projected targets: " << selectedCount << std::endl;
+}
 
 
 int main(int argc, char *argv[]) {
@@ -130,13 +205,12 @@ int main(int argc, char *argv[]) {
   o.material.color   = {0.85f, 0.7f, 0.55f};
   o.transform.scale  = glm::vec3(.02f);
   o.transform.position = glm::vec3(3.f, 2.f, 0.f);
-  scene.objects.push_back(o);
+  // scene.objects.push_back(o);
 
   // add static mouse mesh
   std::string base_dir = "assets/RaBit/100/3d_model/";
   meshHandle = assets.add(std::make_unique<RiggedMesh>(
-                            base_dir + "m.obj", base_dir + "3d_joints.txt", base_dir + "beta.npy",
-      base_dir + "pose.npy")
+                            base_dir + "m.obj", base_dir + "3d_joints.txt")//, base_dir + "beta.npy", base_dir + "pose.npy")
   );
   sk = assets.get(meshHandle)->shaderKeysMap();
 
@@ -145,6 +219,7 @@ int main(int argc, char *argv[]) {
   o.material.color   = {0.85f, 0.7f, 0.55f};
   o.transform.scale  = glm::vec3(5.0f);
   o.transform.position = glm::vec3(0.f, 2.f, 0.f);
+  glm::mat4 riggedWorldTransform = o.transform.matrix();
   scene.objects.push_back(o);
   // {
   //   constexpr int   GRID    = 3;//5
@@ -168,28 +243,35 @@ int main(int argc, char *argv[]) {
   // TEST with hardcoded model / image
   // works only for RiggedMesh
   RiggedMesh *r;
+  vector<JointCorrespondence> poseCorrespondences;
   if ((r = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))) != nullptr) {
     CameraRecoveryEngine camRecEngine;
-    std::vector<glm::mat4> modelJointTransforms = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))->m_joint_transforms; // HACK changing the type of mesh breaks this
+    std::vector<glm::mat4> modelJointTransforms = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))->skeleton().bindGlobal; // HACK changing the type of mesh breaks this
 
     // 2d points
-    std::map<int, glm::vec2> imageById;
     std::string path = "assets/RaBit/100/2d_drawing/2d_joints.txt";
     std::ifstream file(path);
     if (!file.is_open()) {
       Log::error("failed to open joints file " + path);
     }
     std::string line;
-    while(std::getline(file, line)) {
+    struct ImageJoint {
+      glm::vec2 position;
+      int status;
+    };
+    std::map<int, ImageJoint> imageById;
+    while (std::getline(file, line)) {
+      if (line.empty() || line[0] == '#')
+        continue;
       std::stringstream ss(line);
-      int index;
+      int id;
       float x, y;
       int status;
-      if (!(ss >> index >> x >> y >> status)) {
+      if (!(ss >> id >> x >> y >> status))
         continue;
-      }
-      if (status == -1) continue;
-      imageById[index] = glm::vec2(x, y);
+      if (status == -1)
+        continue;
+      imageById[id] = {glm::vec2(x, y), status};
     }
 
     std::vector<glm::vec3> modelJoints;
@@ -203,37 +285,76 @@ int main(int argc, char *argv[]) {
         glm::vec3(modelJointTransforms[id][3]);
 
       modelJoints.push_back(modelPoint);
-      imageJoints.push_back(imagePoint);
+      imageJoints.push_back(imagePoint.position);
 
       std::cout << "Matching 3D joint " << id
                 << " with 2D joint " << id << std::endl;
     }
 
+    vector<JointCorrespondence> cameraCorrespondences;
+
     vector<pair<int, int>> match = {
-        {1, 1},
-        {2, 2},
-        {3, 3},
-        // {4, 17},
-        {5, 18},
-        // {6, 19},
-        {7, 20},
-        {8, 21},
-        {9, 9},
-        {10, 10},
-        // {11, 13},
-        // {12, 14},
-        // {13, 11},
-        // {14, 12},
-        {22, 15},
-        {23, 16},
-        {15, 22},
-        {16, 23},
-        // {17, 4},
-        {18, 5},
-        // {19, 6},
-        {20, 7},
-        {21, 8},
+    {1, 1},
+    {2, 2},
+    {3, 3},
+    {9, 9},
+    {4, 17},
+    {5, 18},
+    {7, 20},
+    {8, 21},
+    {10, 10},
+    {22, 15},
+    {23, 16},
+    {15, 22},
+    {16, 23},
+    {18, 5},
+    {20, 7},
+    {21, 8},
   }; // which IDs mesh / image to match
+    vector<pair<int, int>> poseMatch = {
+    {1, 1},
+    {2, 2},
+    {3, 3},
+    {4, 17},
+    {5, 18},
+    {7, 20},
+    {8, 21},
+    {9, 9},
+    {10, 10},
+    {22, 15},
+    {23, 16},
+    {15, 22},
+    {16, 23},
+    {18, 5},
+    {20, 7},
+    {21, 8},
+    {6, 19},
+    {11, 13},
+    {12, 14},
+    {13, 11},
+    {14, 12},
+    {17, 4},
+    {19, 6},
+  }; // same as `match` but for posing the mesh instead of finding the camera
+    auto& skeleton = r->skeleton();
+    for (const auto& [modelId, imageId] : poseMatch)
+    {
+      int jointIndex = skeleton.findJoint(modelId);
+
+      if (jointIndex < 0)
+        continue;
+
+      auto it = imageById.find(imageId);
+
+      if (it == imageById.end())
+        continue;
+
+      poseCorrespondences.push_back({
+        modelId,
+        imageId,
+        it->second.position
+      });
+    }
 
     vector<glm::vec3> selectedModelJoints;
     vector<glm::vec2> selectedImageJoints;
@@ -250,7 +371,7 @@ int main(int argc, char *argv[]) {
         continue;
       }
       glm::vec3 modelPoint = glm::vec3(modelJointTransforms[meshId][3]);
-      glm::vec2 imagePoint = it->second;
+      glm::vec2 imagePoint = it->second.position;
 
       selectedModelJoints.push_back(modelPoint);
       selectedImageJoints.push_back(imagePoint);
@@ -263,8 +384,7 @@ int main(int argc, char *argv[]) {
         << std::endl;
     }
 
-    if (selectedModelJoints.size() < 6)
-    {
+    if (selectedModelJoints.size() < 6) {
       throw std::runtime_error(
         "Not enough valid correspondences for DLT"
       );
@@ -286,13 +406,13 @@ int main(int argc, char *argv[]) {
     glm::mat4 model = o.transform.matrix();
     glm::vec3 rootLocalPos = glm::vec3(modelJointTransforms[0][3]);
     camRecControl = std::make_unique<CameraRecoveryController>(
-        selectedImageJoints,
-        selectedModelJoints,
-        bones,
-        model,
-        rootLocalPos,
-        512,
-        512
+      selectedImageJoints,
+      selectedModelJoints,
+      bones,
+      model,
+      rootLocalPos,
+      512,
+      512
     );
   }
   else {
@@ -502,6 +622,27 @@ int main(int argc, char *argv[]) {
       stats.draw(window, renderer.drawCalls(), assets.meshCount(), fps, assets.get(meshHandle)->getCurrentFrame());
       camControls.draw(window, renderer.drawCalls());
       ShaderManager::drawUI();
+    }
+    if (windowContext.cameraRecovered) {
+      windowContext.cameraRecovered = false;
+      if (r && camRecControl &&
+          camRecControl->hasProjectionMatrix()) {
+        std::cout << "\nCamera recovered! "
+                  << "Computing back-projection targets...\n";
+
+        updateBackProjectionTargets(
+          scene,
+          *r,
+          camRecControl->getProjectionMatrix(),
+          poseCorrespondences,
+          riggedWorldTransform,
+          10.0f
+        );
+      }
+      else {
+        std::cerr << "Camera recovery succeeded, "
+          "but projection matrix is unavailable.\n";
+      }
     }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

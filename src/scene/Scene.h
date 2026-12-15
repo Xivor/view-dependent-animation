@@ -19,7 +19,6 @@
 
 class Mesh;
 
-
 /**
  * @brief Surface appearance properties for an object.
  */
@@ -44,6 +43,12 @@ struct Object {
     void draw(Mesh* mesh = nullptr, int selectedJointId = -1, bool* p_open = nullptr);
 };
 
+struct DebugPoint {
+  glm::vec3 position;
+  glm::vec3 color = glm::vec3(1.0f, 0.0f, 1.0f);
+  float size = 16.0f;
+};
+
 /**
  * @brief Top-level scene graph: owns the camera, all lights, and all objects.
  *
@@ -53,6 +58,7 @@ struct Scene {
     Camera main_camera;
     std::vector<Light>  lights;
     std::vector<Object> objects;
+  std::vector<DebugPoint> debugPoints;
     Object* m_skybox = nullptr;
     unsigned int lights_ssbo = 0;
     /**
