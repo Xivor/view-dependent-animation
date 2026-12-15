@@ -89,3 +89,10 @@ void SelectionManager::draw() {
         m_selection->draw(mesh, m_selectedJointId);
     }
 }
+
+
+Mesh *SelectionManager::getSelectedMesh() const {
+  Object *o = getSelectedObject();
+  if (!o) return nullptr;
+  return m_assets->get(o->meshHandle);
+}
