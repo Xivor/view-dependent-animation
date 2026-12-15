@@ -29,6 +29,7 @@
 #include "renderer/Geometry.h"
 #include "renderer/Renderer.h"
 #include "renderer/ShaderManager.h"
+#include "renderer/TextureLoader.h"
 #include "ui/DebugConsole.h"
 #include "ui/RenderStats.h"
 #include "ui/SelectionManager.h"
@@ -244,7 +245,7 @@ int main(int argc, char *argv[]) {
     glfwInit();
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
   }
-  Window window(1280, 720, "Stylized Animation Engine", headless);
+  Window window(1024, 640, "Stylized Animation Engine", headless);
   setupGLDebugCallback();
 
   IMGUI_CHECKVERSION();
@@ -252,6 +253,8 @@ int main(int argc, char *argv[]) {
   ImGui::StyleColorsDark();
   ImGui_ImplGlfw_InitForOpenGL(window.handle(), true);
   ImGui_ImplOpenGL3_Init("#version 460");
+  const GLuint characterDrawingTexture =
+    TextureLoader::loadFromFile(characterRoot + "2d_drawing/drawing.png");
   // creating the assets manager (to not have two meshes duplicated in memory)
   AssetManager assets;
 
@@ -321,6 +324,7 @@ int main(int argc, char *argv[]) {
   // works only for RiggedMesh
   RiggedMesh *r;
   vector<JointCorrespondence> poseCorrespondences;
+  bool startupCameraRecovered = false;
   bool hasRecoveredIntrinsics = false;   // focal length / principal point, in pixels of the 2D drawing
   double recoveredFy = 0.0, recoveredCx = 0.0, recoveredCy = 0.0;
   if ((r = dynamic_cast<RiggedMesh*>(assets.get(meshHandle))) != nullptr) {
@@ -493,6 +497,7 @@ int main(int argc, char *argv[]) {
       512,
       512
     );
+    startupCameraRecovered = camRecControl->recoverPnP(scene.main_camera, camAnim, 0.0f);
   }
   else {
     //camera
@@ -614,14 +619,44 @@ int main(int argc, char *argv[]) {
   bool screenshotRequested = false;
   int screenshotCount = 0;
   CameraImageProjection screenshotProjection;
+  auto projectDeformationPairs = [&](int framebufferWidth, int framebufferHeight) {
+    if (framebufferWidth < kDrawingSize || framebufferHeight < kDrawingSize) {
+      return false;
+    }
+
+    const int cropX = (framebufferWidth - kDrawingSize) / 2;
+    const int cropY = (framebufferHeight - kDrawingSize) / 2;
+    screenshotProjection.viewMatrix = scene.main_camera.view();
+    screenshotProjection.projectionMatrix = scene.main_camera.projection(
+      static_cast<float>(framebufferWidth) / static_cast<float>(framebufferHeight));
+    screenshotProjection.framebufferSize = {framebufferWidth, framebufferHeight};
+    screenshotProjection.cropOrigin = {cropX, framebufferHeight - cropY - kDrawingSize};
+    screenshotProjection.imageSize = {kDrawingSize, kDrawingSize};
+    screenshotProjection.target = scene.main_camera.target;
+    screenshotProjection.depthValues.resize(kDrawingSize * kDrawingSize);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, renderer.renderPipeline()->getPassFbo("Hybrid Render Pass"));
+    glReadPixels(cropX, cropY, kDrawingSize, kDrawingSize, GL_DEPTH_COMPONENT, GL_FLOAT,
+                 screenshotProjection.depthValues.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+    std::vector<std::pair<glm::vec3, glm::vec3>> deformPairs;
+    deformPairs.reserve(correspondences.size());
+    for (const auto& [imagePoint, modelPoint] : correspondences) {
+      glm::vec3 originalPos = screenshotProjection.backToSpace(modelPoint);
+      glm::vec3 targetPos = screenshotProjection.closestProjection(imagePoint, originalPos);
+      deformPairs.emplace_back(originalPos, targetPos);
+    }
+    setMeshDeformPairs(test_mesh, test_modelMatrix, deformPairs, laplacianHandleWeight);
+    return true;
+  };
 
   // Record animation
-  int vid_w = 1280;
-  int vid_h = 720;
+  int vid_w = 1024;
+  int vid_h = 640;
   FILE* ffmpeg = nullptr;
   int* vidBuffer = nullptr;
   if (saveVideo == true) {
-    const char* cmd = "ffmpeg -r 60 -f rawvideo -pix_fmt rgba -s 1280x720 -i - "
+    const char* cmd = "ffmpeg -r 60 -f rawvideo -pix_fmt rgba -s 1024x640 -i - "
       "-threads 0 -preset fast -y -pix_fmt yuv420p -crf 21 -vf vflip output.mp4";
     ffmpeg = popen(cmd, "w");
     vidBuffer = new int[vid_w * vid_h];
@@ -637,6 +672,7 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  bool initialDeformationPending = startupCameraRecovered && !correspondences.empty();
 
   while (!window.shouldClose() && (frames <= 0 || currentFrame < frames)) {
     window.pollEvents();
@@ -749,23 +785,14 @@ int main(int argc, char *argv[]) {
     }
     renderer.render(&scene, &window, &cinematic, assets, aspect, dt);
 
-    if (screenshotRequested) {
-      constexpr int imageSize = kDrawingSize;
-      if (w >= imageSize && h >= imageSize) {
-        const int cropX = (w - imageSize) / 2;
-        const int cropY = (h - imageSize) / 2;
-        screenshotProjection.viewMatrix = scene.main_camera.view();
-        screenshotProjection.projectionMatrix = scene.main_camera.projection(aspect);
-        screenshotProjection.framebufferSize = {w, h};
-        screenshotProjection.cropOrigin = {cropX, h - cropY - imageSize};
-        screenshotProjection.imageSize = {imageSize, imageSize};
-        screenshotProjection.target = scene.main_camera.target;
-        screenshotProjection.depthValues.resize(imageSize * imageSize);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, renderer.renderPipeline()->getPassFbo("Hybrid Render Pass"));
-        glReadPixels(cropX, cropY, imageSize, imageSize, GL_DEPTH_COMPONENT, GL_FLOAT,
-               screenshotProjection.depthValues.data());
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    if (initialDeformationPending) {
+      initialDeformationPending = !projectDeformationPairs(w, h);
+    }
 
+    if (screenshotRequested) {
+      if (w >= kDrawingSize && h >= kDrawingSize) {
+        const int cropX = (w - kDrawingSize) / 2;
+        const int cropY = (h - kDrawingSize) / 2;
         char filename[64];
         std::snprintf(filename, sizeof(filename), "screenshot_%03d.bmp", screenshotCount++);
         if (saveScreenshot(filename, cropX, cropY)) {
@@ -777,25 +804,35 @@ int main(int argc, char *argv[]) {
         Log::warn("Screenshot needs a framebuffer of at least 512x512 pixels");
       }
       screenshotRequested = false;
-
-      std::vector<std::pair<glm::vec3, glm::vec3>> deformPairs;
-      for(const auto& [imagePoint, modelPoint] : correspondences) {
-        glm::vec3 originalPos = screenshotProjection.backToSpace(modelPoint);
-        glm::vec3 targetPos = screenshotProjection.closestProjection(imagePoint, originalPos);
-        deformPairs.emplace_back(originalPos, targetPos);
-      }
-      setMeshDeformPairs(test_mesh, test_modelMatrix, deformPairs, laplacianHandleWeight);
+      projectDeformationPairs(w, h);
     }
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
     if (showUI) {
-      selectionManager.draw();
-      console.draw();
-      stats.draw(window, renderer.drawCalls(), assets.meshCount(), fps, assets.get(meshHandle)->getCurrentFrame());
+      // selectionManager.draw();
+      // console.draw();
+      // stats.draw(window, renderer.drawCalls(), assets.meshCount(), fps, assets.get(meshHandle)->getCurrentFrame());
       camControls.draw(window, renderer.drawCalls());
-      ShaderManager::drawUI();
+      ImGui::SetNextWindowSize(ImVec2(306.0f, 382.0f), ImGuiCond_FirstUseEver);
+      const ImGuiViewport* viewport = ImGui::GetMainViewport();
+      ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 322.0f,
+               viewport->WorkPos.y + 16.0f),
+        ImGuiCond_Appearing);
+      if (ImGui::Begin("Character Drawing")) {
+        if (characterDrawingTexture != 0) {
+          ImGui::Image((ImTextureID)(intptr_t)characterDrawingTexture,
+                       ImVec2(300.0f, 300.0f), ImVec2(0.0f, 1.0f),
+                       ImVec2(1.0f, 0.0f));
+        } else {
+          ImGui::TextUnformatted("Drawing unavailable");
+        }
+      }
+      ImGui::End();
+      // ShaderManager::drawUI();
+      ImGui::SetNextWindowSize(ImVec2(728.0f, 83.0f), ImGuiCond_FirstUseEver);
       ImGui::Begin("Deformation");
       ImGui::SliderFloat("Handle weight", &laplacianHandleWeight, 0.0f, 1.0f);
       ImGui::SameLine();
@@ -841,6 +878,7 @@ int main(int argc, char *argv[]) {
     std::cout << "video saved!"  << std::endl;
   }
 
+  if (characterDrawingTexture != 0) glDeleteTextures(1, &characterDrawingTexture);
   ShaderManager::shutdown();
   ImGui_ImplOpenGL3_Shutdown();
   ImGui_ImplGlfw_Shutdown();
