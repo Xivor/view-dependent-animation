@@ -45,9 +45,23 @@ The dataset used for this project was [3DBiCar](https://gaplab.cuhk.edu.cn/proje
 
 - A C++17 compiler and [CMake](https://cmake.org/) ≥ 3.11
 - A GPU/driver supporting OpenGL 4.6
+- OpenGL development libraries and headers
 - [FFMPEG](https://ffmpeg.org/) on your `PATH` — optional, only needed for video capture
 
 The CMake configuration itself has no OS-specific logic (all dependencies — GLFW, GLAD, GLM, Assimp, ImGui, cxxopts, stb — are fetched and built automatically by CMake). The application code does, however, rely on POSIX APIs (`unistd.h`, `popen`/`pclose` for the FFMPEG pipe), so it builds out of the box on Linux, macOS, and on Windows through a POSIX-compatible toolchain such as MinGW-w64/MSYS2 or WSL. Native MSVC would need `_popen`/`_pclose` substitutions.
+
+**Third-party libraries** - the project uses CMake's FetchContent mechanism to automatically download and build most of its third-party dependencies during configuration. These include:
+
+- GLFW — window and input management.
+- GLAD — OpenGL function loading.
+- GLM — mathematics library.
+- Assimp — 3D model importing.
+- Dear ImGui — graphical user interface.
+- Eigen — linear algebra.
+- OpenCV — computer vision and camera recovery.
+- cnpy — NumPy file loading.
+- stb — image loading.
+- cxxopts — command-line argument parsing.
 
 ### Build & run
 
