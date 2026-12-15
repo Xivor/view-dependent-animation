@@ -7,7 +7,7 @@ A semi-automatic view-dependent deformation pipeline for a custom OpenGL renderi
 ![CMake](https://img.shields.io/badge/CMake-%E2%89%A5%203.11-064F8C?logo=cmake&logoColor=white)
 ![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 
-https://github.com/user-attachments/assets/9fec4cf3-4e31-4abf-ac50-2ad98e52ff2d
+![Demo](./assets/demo.mp4)
 
 ## Overview
 
