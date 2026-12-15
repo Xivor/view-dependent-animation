@@ -131,9 +131,11 @@ To use our pipeline, follow these instructions:
 
 2. Choose a camera retrieval method by clicking on the ImGui menu
 
-3. Take a screenshot and project the points with `P`. It is recommended to press `K` to see the point correspondences in the screen, as this step can take some time.
+3. (Optional step) Take a screenshot and project the points with `P`. It is recommended to press `K` to see the point correspondences in the screen, as this step can take some time.
 
-4. Use command `M` to deform the mesh and apply the stylization.
+4. (Optional step) The matches are already generated and stored in `assets/`(character id), but if you want to regenerate this file with new matches, run the [Find_matches.ipynb](jupyter_notebooks/Find_matches.ipynb) notebook (run on Google Colab as a suggestion, and as oriented, restart the session after the first cell to make the "widget" command works). In the "Load images" cell follow the instructions loading the model screenshot taken, then edit the matches in the widget with the images if you want, and finally click in "Export" to export the new "matches.txt" file.
+
+5. Once in the program with the "matches.txt" file set in the character's folder, use command `M` to deform the mesh and apply the stylization.
 
 ## Project structure
 
