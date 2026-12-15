@@ -1,6 +1,6 @@
-# Stylized Animation
+# View-dependent Animation
 
-An OpenGL engine exploring three classic techniques for giving 3D animation a hand-drawn, non-photorealistic look.
+A semi-automatic view-dependent deformation pipeline for a custom OpenGL rendering engine.
 
 ![C++](https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white)
 ![OpenGL](https://img.shields.io/badge/OpenGL-4.6-5586A4?logo=opengl&logoColor=white)
@@ -11,27 +11,33 @@ https://github.com/user-attachments/assets/9fec4cf3-4e31-4abf-ac50-2ad98e52ff2d
 
 ## Overview
 
-This is a computer graphics end-of-year project (IGR — Image, Graphics, Realtime) built from scratch in C++ and OpenGL 4.6. Rather than aiming for photorealism, the engine explores three complementary techniques used in stylized/cartoon rendering, each implemented and studied by one team member:
+This is a fork of a [computer graphics end-of-year project](https://github.com/msenart/stylized-animation) (IGR — Image, Graphics, Realtime) built from scratch in C++ and OpenGL 4.6. The engine was adapted to integrate our proposed pipeline for semi-automatic view-dependent deformations, done as part of our Computer Vision course (CSC_51073_EP). The pipeline consists in extracting information from a single reference stylized drawing of a 3D articulated character to both find a camera that generates the depicted view, as well as deform the mesh to fit the stylization portrayed in the drawing. Each one of us was responsible for one part of the pipeline:
 
-| Topic | Description | Author |
+| Component | Description | Author |
 | --- | --- | --- |
-| **Non-Photorealistic Rendering (NPR)** | Toon/cel shading with quantized diffuse bands, halftone specular highlights, cross-hatched shadows and rim lighting | **Mathieu Senart** |
-| **Contour drawing** | Screen-space edge detection driven by depth/normal discontinuities and mesh-id buffers, to outline silhouettes and creases | **Alice Jeannin** |
-| **Squash & stretch / speed effect** | Vertex smearing along each bone's recent motion trajectory ("SMEAR" technique) to exaggerate fast motion | **Francisco De Castro Leal Henriques** |
+| **Camera Recovery Engine** | Test two distinct Computer Vision techniques to find a camera that best describes the character's joints in the 2D drawing | **Francisco de Castro Leal Henriques** |
+| **Deformation Engine** | Find keypoints and their correspondence in both the image and the 3D mesh, and deform the mesh to fit the stylization of the drawing | **Pedro Nascimento Coêlho** |
 
-A [technical report](Stylized-animation-report.pdf) and the [presentation slides](./Final%20presentation%20slides.pdf) go into more depth on the theory and implementation choices behind each technique. The papers that directly inspired this project are listed in [`docs/`](./docs) and referenced below.
+### Dataset
 
-## Features
+The dataset used for this project was [3DBiCar](https://gaplab.cuhk.edu.cn/projects/RaBit/dataset.html), which was developed for the paper [_RaBit: Parametric Modeling of 3D Biped Cartoon Characters With a Topological-Consistent Dataset_](https://openaccess.thecvf.com/content/CVPR2023/html/Luo_RaBit_Parametric_Modeling_of_3D_Biped_Cartoon_Characters_With_a_CVPR_2023_paper.html). It is a wide set of biped cartoon characters, containing 1500 articulated 3D models, in which 770 are based on 2D drawings. The models were made up using a base model by changing a set of parameters $\beta$ and $\Theta$, related to the skinning weights and joint angles respectively. For this reason, the data is separated in two parts:
 
-- **Multiple render targets (MRT) pipeline** — a single "hybrid" pass writes scene color, per-mesh IDs and view-space normals/depth to three textures at once, which downstream passes consume for contours and mesh picking.
-- **Toon shading** with configurable diffuse/specular/ambient/rim terms and a Phong or GGX BSDF backend.
-- **Screen-space contour detection** from depth and normal discontinuities.
-- **Stylization of contours** using perlin noise for a sketchy effect (when the appropriate shader is used).
-- **SMEAR-based squash & stretch** — per-bone motion deltas are baked offline (and cached in `assets/deltas/`) then splined per-vertex at draw time for cartoon-style speed lines and follow-through.
-- **Optional Kuwahara anisotropic filter** post-process for a painterly look, toggled live from the UI.
-- **Live shader hot-reloading** and an in-app shader/status inspector.
-- **Click-to-select** meshes in the viewport to inspect and swap their shaders or animation at runtime.
-- **Headless video capture** via FFMPEG, with a fixed simulated framerate for deterministic renders.
+- the base model data, containing:
+  - the array of joint locations
+  - the skinning weights of all vertices
+  - the 3D base model and other general parameters about the object
+- the character specific data, containing:
+  - the image of the original source of the character
+  - the mask that crops only the character in the image
+  - the list of keypoints annotations in the drawing related to the 3D model joints
+  - the 3D model object T-posed
+  - the 3D model object posed similarly as in the drawing
+  - the 3D model texture
+  - the arrays of $\beta$ and $\Theta$ parameters
+
+## Features implemented
+
+- **DLT and PnP camera retrieval** - Two distinct methods to retrieve the camera's position and orientation, each one with its strengths and weaknessess, to match the view depicted in the reference image. A interactive user interface was created to use both methods with some parameter tuning and smooth camera transitions.
 
 ## Getting started
 
@@ -67,6 +73,7 @@ Shaders and assets are loaded relative to the working directory, and the built b
 | `-f`, `--frames <n>` | Stop after generating `n` frames (default: run indefinitely) |
 | `-t`, `--target-fps <n>` | Fix the simulated timestep to `n` fps instead of wall-clock delta time, for deterministic/frame-accurate captures |
 | `-h`, `--help` | Show usage |
+| `-c`, `--character` | Select a specific character from the dataset |
 
 Render 300 frames at a fixed 60 fps, headless, into `output.mp4`:
 
@@ -84,12 +91,30 @@ Render 300 frames at a fixed 60 fps, headless, into `output.mp4`:
 | **F3** | Pause / resume the animation |
 | **F4** | Hide / show the UI |
 | Left click on a mesh | Select it and inspect/swap its shaders or animation |
+| **F5** | Return mesh to initial undeformed state |
+| **F6** | Toggle wireframe visualization |
+| **P** | Take screenshot of current frame (used for mesh deformation) |
+| **K** | Toggle keypoint visibility |
+| **M** | Move vertices to their target position in the view-dependent deformation pipeline |
 
-While the UI is visible, three ImGui windows are available:
+While the UI is visible, some ImGui windows are available:
 
 - **Console** — filterable log output (Info / Warn / Error, with search)
 - **Render Stats** — FPS, draw calls, object/light/mesh counts, camera info, and the Kuwahara filter toggle
 - **Shaders** — every loaded shader pipeline with its compile status, and a one-click reload-all
+- **Camera Controls** - recover camera with DLT and PnP, and adjust parameters for both
+
+### Pipeline Tutorial
+
+To use our pipeline, follow these instructions:
+
+1. Run the program selecting one of the available meshes at `assests/RaBit` (use option `-c <character_number>`, replacing `<character_number>` by the number of its folder. Ex: `./make_and_run -c 100`)
+
+2. Choose a camera retrieval method by clicking on the ImGui menu
+
+3. Take a screenshot and project the points with `P`. It is recommended to press `K` to see the point correspondences in the screen, as this step can take some time.
+
+4. Use command `M` to deform the mesh and apply the stylization.
 
 ## Project structure
 
@@ -106,11 +131,12 @@ assets/         meshes, textures and cached SMEAR motion deltas
 
 ## References
 
-The following papers guided the implementation (full PDFs in [`docs/`](./docs)):
-
-- Toon shading & stylized patterns — *Dynamic 2D Patterns for Shading 3D Scenes* (2007), *Apparent Relief: a Shape Descriptor for Stylized Shading* (2008)
-- Contours — *Implicit Brushes for Stylized Line-based Rendering* (2011)
-- Squash & stretch / speed effect — *SMEAR: Stylized Motion Exaggeration with ARt-direction* (2024), *Trajectory-aware Smears for Stylized 3D Animations* (2025)
+- *A system for view-dependent animation* (2004)
+- *EPnP: An accurate O (n) solution to the PnP problem* (2009)
+- *Pose estimation with unknown focal length using points, directions and lines* (2013)
+- *Fast Explicit Diffusion for Accelerated Features in Nonlinear Scale Spaces* (2013)
+- *Laplacian surface editing* (2004)
+- *RaBit: Parametric Modeling of 3D Biped Cartoon Characters with a Topological-consistent Dataset* (2023)
 
 A [tutorial on skeletal animation with Assimp](https://www.youtube.com/watch?v=r6Yv_mh79PI) was also used as a starting point for the animation pipeline.
 
