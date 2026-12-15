@@ -25,20 +25,22 @@ Eigen::Matrix<double, 3, 4> solveDLT(const std::vector<Eigen::Vector2d> normImag
     const int n = static_cast<int>(normImagePoints.size());
     std::vector<Eigen::Matrix<double, 1, 12>> boneRows;
     for (const auto& bone : bones) {
-        const int r = bone.r;
-        const int t = bone.t;
-        if (r < 0 || t < 0 || r >= n || t >= n) {
-            continue;
-        }
-        if (bone.w <= 0.0) continue;
-        Eigen::Vector3d xr(normImagePoints[r].x(), normImagePoints[r].y(), 1.0);
-        Eigen::Vector3d xt(normImagePoints[t].x(), normImagePoints[t].y(), 1.0);
-        Eigen::Vector3d l = xr.cross(xt);
-        double lineNorm = std::hypot(l(0), l(1));
-        if (lineNorm < 1e-10) continue;
-        l /= lineNorm;
 
-        Eigen::Vector3d D = normModelPoints[t] - normModelPoints[r];
+      const int r = bone.r;
+      const int t = bone.t;
+
+      if (r < 0 || t < 0 || r >= n || t >= n) {
+        continue;
+      }
+      if (bone.w <= 0.0) continue;
+      Eigen::Vector3d xr(normImagePoints[r].x(), normImagePoints[r].y(), 1.0);
+      Eigen::Vector3d xt(normImagePoints[t].x(), normImagePoints[t].y(), 1.0);
+      Eigen::Vector3d l = xr.cross(xt);
+      double lineNorm = std::hypot(l(0), l(1));
+      if (lineNorm < 1e-10) continue;
+      l /= lineNorm;
+
+      Eigen::Vector3d D = normModelPoints[t] - normModelPoints[r];
         double boneLength = D.norm();
         if (boneLength < 1e-10) continue;
         D /= boneLength;
@@ -51,6 +53,7 @@ Eigen::Matrix<double, 3, 4> solveDLT(const std::vector<Eigen::Vector2d> normImag
         boneRows.push_back(boneRow);
     }
 
+    const int numBones = static_cast<int>(boneRows.size());
     Eigen::MatrixXd A(2 * n + numBones, 12);
     A.setZero();
     for (int i = 0; i < n; i++) {
@@ -73,7 +76,6 @@ Eigen::Matrix<double, 3, 4> solveDLT(const std::vector<Eigen::Vector2d> normImag
             -x * X, -x * Y, -x * Z, -x;
     }
 
-    const int numBones = static_cast<int>(boneRows.size());
     for (int i = 0; i < numBones; i++) {
         A.row(2 * n + i) = boneRows[i];
     }
