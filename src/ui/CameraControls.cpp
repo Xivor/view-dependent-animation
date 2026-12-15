@@ -22,7 +22,7 @@ void CameraControls::draw(const Window& window, int drawCalls) {
     Camera& cam = ctx->scene->main_camera;
 
     if (!cam.useRecoveredIntrinsics) {
-      ImGui::SliderFloat("Camera FOV", &cam.fov, 10.0f, 120.0f);
+      ImGui::InputFloat("Camera FOV", &cam.fov, 1.0f, 10.0f, "%.1f");
     } else {
       ImGui::TextDisabled("Using DLT camera intrinsics");
     }
