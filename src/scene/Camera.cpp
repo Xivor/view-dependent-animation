@@ -55,8 +55,14 @@ glm::mat4 Camera::view() const {
     return glm::lookAt(position, target, up);
 }
 
+float Camera::effectiveFov() const {
+    if (viewportHeightPx <= 0.f || referenceHeightPx <= 0.f) return fov;
+    const float t = std::tan(glm::radians(fov) * 0.5f) * (viewportHeightPx / referenceHeightPx);
+    return glm::degrees(2.f * std::atan(t));
+}
+
 glm::mat4 Camera::projection(float aspect) const {
-    glm::mat4 p = glm::perspective(glm::radians(fov), aspect, nearPlane, farPlane);
+    glm::mat4 p = glm::perspective(glm::radians(effectiveFov()), aspect, nearPlane, farPlane);
     p[2][0] = -principalPointNdc.x;   // off-centre principal point (no-op when it is (0, 0))
     p[2][1] = -principalPointNdc.y;
     return p;

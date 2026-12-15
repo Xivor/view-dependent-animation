@@ -30,7 +30,11 @@ struct Camera {
     glm::vec3 position  {0.f, 1.f, 5.f};
     glm::vec3 target    {0.f, 0.f, 0.f};
     glm::vec3 up        {0.f, 1.f, 0.f};
-    float     fov       = 10.f;  ///< Vertical field of view in degrees.
+    float     fov       = 10.f;  ///< Vertical field of view in degrees, for a viewport of referenceHeightPx pixels.
+    /// Height (pixels) at which `fov` is defined: the 2D drawing / screenshot crop height.
+    float     referenceHeightPx = 512.f;
+    /// Current framebuffer height in pixels (set every frame). 0 = unknown -> `fov` is applied to the full viewport.
+    float     viewportHeightPx  = 0.f;
     float     nearPlane = 0.1f;
     float     farPlane  = 100.f; //100.f
     /// NDC position of the principal point (0,0 = centred). Used to match a recovered camera's intrinsics.
@@ -48,4 +52,13 @@ struct Camera {
      * @return Column-major perspective projection matrix.
      */
     glm::mat4 projection(float aspect) const;
+
+    /**
+     * @brief Vertical FOV (degrees) actually used for the current viewport.
+     *
+     * `fov` describes the camera for a referenceHeightPx-tall image. The focal length in pixels,
+     * f = referenceHeightPx / (2 tan(fov/2)), is kept constant, so a taller/shorter window just
+     * shows more/less of the scene around the same 512x512 central crop, without zooming.
+     */
+    float effectiveFov() const;
 };

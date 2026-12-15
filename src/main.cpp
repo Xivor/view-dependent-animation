@@ -607,6 +607,11 @@ int main(int argc, char *argv[]) {
 
     float aspect = (h > 0) ? static_cast<float>(w) / static_cast<float>(h) : 1.f;
 
+    // Keep the focal length in pixels independent of the window size: camera.fov is the FOV of a
+    // kDrawingSize-tall image (what PnP/DLT were fitted on); the projection derives the real FOV from the height.
+    scene.main_camera.referenceHeightPx = static_cast<float>(kDrawingSize);
+    scene.main_camera.viewportHeightPx  = static_cast<float>(h);
+
     // Match the recovered intrinsics. The screenshot is a centred imageSize x imageSize crop of the framebuffer at
     // 1:1 pixel scale, so the focal length in pixels fixes the vertical FOV for the full framebuffer height.
     // imageSize must equal the size of the 2D drawing the DLT was fitted on (same value as the screenshot crop).
@@ -614,7 +619,8 @@ int main(int argc, char *argv[]) {
       constexpr int imageSize = kDrawingSize;
       const double cropX = (w - imageSize) / 2.0;
       const double cropY = (h - imageSize) / 2.0;
-      scene.main_camera.fov = static_cast<float>(glm::degrees(2.0 * std::atan(h / (2.0 * recoveredFy))));
+      // fov is defined for a kDrawingSize-tall image; Camera::effectiveFov() rescales it to the window height.
+      scene.main_camera.fov = static_cast<float>(glm::degrees(2.0 * std::atan(imageSize / (2.0 * recoveredFy))));
       scene.main_camera.principalPointNdc = glm::vec2(
         static_cast<float>(2.0 * (cropX + recoveredCx) / w - 1.0),
         static_cast<float>(2.0 * (cropY + imageSize - recoveredCy) / h - 1.0));
